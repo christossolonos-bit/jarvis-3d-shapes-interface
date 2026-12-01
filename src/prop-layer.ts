@@ -57,6 +57,24 @@ export type PropUpdate = {
   apart?: number
 }
 
+/** One hologram on the table, as saved between runs. */
+export type TableShape = {
+  kindId: string
+  /** Set when this is a piece taken out of a model: the piece's name. */
+  piece?: string
+  /** Pieces taken out of this model, which must not come back. */
+  missing?: string[]
+  pos: [number, number, number]
+  quat: [number, number, number, number]
+  modelPos: [number, number, number]
+  modelQuat: [number, number, number, number]
+  userScale: number
+  depth: number
+  apart: number
+}
+
+export type TableFile = { version: 1; shapes: TableShape[]; active: number }
+
 export type PropLayer = {
   resize(width: number, height: number): void
   clear(): void
@@ -77,6 +95,10 @@ export type PropLayer = {
   throwActiveAway(): string | null
   /** Names of the shapes on stage, for the assistant. */
   names(): string[]
+  /** Everything on the table, to save. */
+  snapshot(): TableFile
+  /** Put a saved table back. Unknown shapes are skipped. */
+  restore(table: TableFile): number
 }
 
 type Part = {
@@ -87,6 +109,10 @@ type Part = {
 }
 
 type Puppet = {
+  /** The shape kind it was made from. */
+  kindId: string
+  /** For a piece taken out of a model: the piece's name. */
+  piece?: string
   root: THREE.Group
   model: THREE.Group
   holos: THREE.ShaderMaterial[]
@@ -329,7 +355,9 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
     }
   }
 
-  function makePuppet(fields: Pick<Puppet, 'root' | 'model' | 'label' | 'color' | 'depth' | 'parts'> & Partial<Puppet>): Puppet {
+  function makePuppet(
+    fields: Pick<Puppet, 'kindId' | 'root' | 'model' | 'label' | 'color' | 'depth' | 'parts'> & Partial<Puppet>,
+  ): Puppet {
     const { holos, lines } = materialsOf(fields.model)
     return {
       holos,
@@ -362,7 +390,15 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
     root.position.set(pose.x, pose.y, -pose.depth)
     scene.add(root)
 
-    const puppet = makePuppet({ root, model: built.model, label: kind.name, color: kind.color, depth: pose.depth, parts: built.parts })
+    const puppet = makePuppet({
+      kindId: kind.id,
+      root,
+      model: built.model,
+      label: kind.name,
+      color: kind.color,
+      depth: pose.depth,
+      parts: built.parts,
+    })
     puppets.push(puppet)
     setActive(puppet)
     refreshLook(false, false)
@@ -379,6 +415,8 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
     const puppet = makePuppet({
       root,
       model: part.group,
+      kindId: parent.kindId,
+      piece: part.name,
       label: `${parent.label} ${part.name}`,
       color: parent.color,
       depth: Math.max(MIN_DEPTH, -root.position.z),
@@ -526,7 +564,85 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
     puppet.depth = next
   }
 
-  castShape('reactor')
+  function snapshot(): TableFile {
+    const v3 = (v: THREE.Vector3): [number, number, number] => [v.x, v.y, v.z]
+    const q4 = (q: THREE.Quaternion): [number, number, number, number] => [q.x, q.y, q.z, q.w]
+    const shapes = puppets.map((puppet): TableShape => {
+      const kind = shapeKind(puppet.kindId)
+      const present = new Set(puppet.parts.map((part) => part.name))
+      const missing = puppet.piece || !kind ? [] : partsOf(kind).map((spec) => spec.name).filter((name) => !present.has(name))
+      return {
+        kindId: puppet.kindId,
+        ...(puppet.piece ? { piece: puppet.piece } : {}),
+        ...(missing.length ? { missing } : {}),
+        pos: v3(puppet.root.position),
+        quat: q4(puppet.root.quaternion),
+        modelPos: v3(puppet.model.position),
+        modelQuat: q4(puppet.model.quaternion),
+        userScale: puppet.userScale,
+        depth: puppet.depth,
+        apart: puppet.apartTarget,
+      }
+    })
+    return { version: 1, shapes, active: active ? puppets.indexOf(active) : -1 }
+  }
+
+  function restore(table: TableFile): number {
+    clear()
+    for (const saved of table.shapes ?? []) {
+      const kind = shapeKind(saved.kindId)
+      if (!kind) continue
+      const built = buildModel(kind)
+      const root = new THREE.Group()
+      let model = built.model
+      let parts = built.parts
+      let label = kind.name
+      if (saved.piece) {
+        // A piece on its own: keep that piece and drop the rest of the model.
+        const part = built.parts.find((item) => item.name === saved.piece)
+        if (!part) continue
+        built.model.remove(part.group)
+        disposeObject(built.model)
+        model = part.group
+        parts = [{ name: part.name, group: part.group, home: new THREE.Vector3(), out: new THREE.Vector3() }]
+        label = `${kind.name} ${part.name}`
+      } else if (saved.missing?.length) {
+        const gone = new Set(saved.missing)
+        for (const part of built.parts.filter((item) => gone.has(item.name))) {
+          built.model.remove(part.group)
+          disposeObject(part.group)
+        }
+        parts = built.parts.filter((item) => !gone.has(item.name))
+      }
+      root.add(model)
+      root.position.set(...saved.pos)
+      root.quaternion.set(...saved.quat)
+      model.position.set(...saved.modelPos)
+      model.quaternion.set(...saved.modelQuat)
+      model.scale.setScalar(saved.userScale)
+      scene.add(root)
+      const puppet = makePuppet({
+        kindId: kind.id,
+        piece: saved.piece,
+        root,
+        model,
+        label,
+        color: kind.color,
+        depth: saved.depth,
+        parts,
+        userScale: saved.userScale,
+        apart: saved.apart,
+        apartTarget: saved.apart,
+      })
+      if (parts.length === 1 && saved.piece) parts[0].home.copy(model.position)
+      placeParts(puppet)
+      puppets.push(puppet)
+    }
+    spawnSlot = puppets.length
+    setActive(puppets[table.active] ?? puppets[puppets.length - 1] ?? null)
+    refreshLook(false, false)
+    return puppets.length
+  }
 
   return {
     resize(width: number, height: number): void {
@@ -551,6 +667,9 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
     count(): number {
       return puppets.length
     },
+
+    snapshot,
+    restore,
 
     names(): string[] {
       return puppets.map((puppet) => puppet.label)

@@ -1,5 +1,5 @@
 import { palmSpan } from './depth'
-import { grabPoint, isGrabbing } from './fingers'
+import { fingerExtended, grabPoint, isGrabbing } from './fingers'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
@@ -8,7 +8,7 @@ import { createShapeMenu, type ShapeMenuHit } from './shape-menu'
 import { shapeKind, type ShapeKind } from './shapes'
 import type { Point } from './types'
 import { createVision } from './vision'
-import { parseCommand, splitReply, stripWake, type WorkshopAction } from './voice-commands'
+import { asksForAction, parseCommand, splitReply, stripWake, type WorkshopAction } from './voice-commands'
 
 const camera = document.querySelector('#camera') as HTMLVideoElement
 const pins = document.querySelector('#pins') as HTMLCanvasElement
@@ -25,7 +25,7 @@ const GESTURES = 'Fist moves · push/pull for depth · fling throws · swipe spi
 
 let status = 'Starting camera'
 let vision: Awaited<ReturnType<typeof createVision>> | null = null
-let propLabel = 'Reactor'
+let propLabel = ''
 const wasGrabbing = new Map<string, boolean>()
 const aimSmoother = createAimSmoother()
 let primaryKey: string | null = null
@@ -197,47 +197,75 @@ function confirmMenu(hit: ShapeMenuHit): void {
   if (hit.kind === 'card' && hit.shape) castShape(hit.shape)
 }
 
-/** Do one workshop action, from a voice command or from Nova. Returns what happened, for the hint. */
-function runAction(action: WorkshopAction): string {
-  const none = 'Nothing is in focus.'
+/** Short spoken replies for quick commands, in Nova's voice. Kept few, so each is made once and then reused. */
+const CONFIRM: Record<string, string[]> = {
+  apart: ['Opening it up.', 'Here are the pieces.'],
+  together: ['Back together.', 'All in one piece again.'],
+  spin: ['Spinning.', 'Round it goes.'],
+  stop: ['Stopped.', 'Holding still.'],
+  bigger: ['Bigger.'],
+  smaller: ['Smaller.'],
+  closer: ['Coming closer.'],
+  further: ['Sending it back.'],
+  delete: ['Gone.', 'Deleted.'],
+  throw: ['Out it goes.'],
+  clear: ['Table cleared.', 'Clean slate.'],
+  none: ['Nothing in focus yet.'],
+  noParts: ["That one doesn't come apart."],
+  unknown: ["I don't know that one."],
+}
+
+function pick(lines: string[]): string {
+  return lines[Math.floor(Math.random() * lines.length)]
+}
+
+/** What an action did: the hint text, and a short line for Nova to say. */
+type Outcome = { text: string; say: string }
+
+/** Do one workshop action, from a voice command or from Nova. */
+function runAction(action: WorkshopAction): Outcome {
+  const none: Outcome = { text: 'Nothing is in focus.', say: pick(CONFIRM.none) }
+  const done = (text: string, key: string): Outcome => ({ text, say: pick(CONFIRM[key]) })
   switch (action.kind) {
     case 'cast': {
       const kind = shapeKind(action.shapeId)
-      if (!kind) return `I don't know a ${action.shapeId}.`
+      if (!kind) return { text: `I don't know a ${action.shapeId}.`, say: pick(CONFIRM.unknown) }
       castShape(kind)
-      return status
+      const name = kind.name.toLowerCase()
+      return { text: status, say: pick([`Here's the ${name}.`, `One ${name}, coming up.`]) }
     }
     case 'apart': {
       const name = props.pullApart(true)
-      return name ? `${name} pulled apart — make a fist on a piece to take it out.` : props.activeLabel() ? `${props.activeLabel()} has no parts.` : none
+      if (name) return done(`${name} pulled apart — make a fist on a piece to take it out.`, 'apart')
+      return props.activeLabel() ? { text: `${props.activeLabel()} has no parts.`, say: pick(CONFIRM.noParts) } : none
     }
     case 'together': {
       const name = props.pullApart(false)
-      return name ? `${name} back together.` : none
+      return name ? done(`${name} back together.`, 'together') : none
     }
     case 'spin':
-      return props.spinActive() ? `${props.activeLabel()} spinning.` : none
+      return props.spinActive() ? done(`${props.activeLabel()} spinning.`, 'spin') : none
     case 'stop':
-      return props.stopActive() ? `${props.activeLabel()} stopped.` : none
+      return props.stopActive() ? done(`${props.activeLabel()} stopped.`, 'stop') : none
     case 'bigger':
-      return props.scaleActive(1.3) ? `${props.activeLabel()} bigger.` : none
+      return props.scaleActive(1.3) ? done(`${props.activeLabel()} bigger.`, 'bigger') : none
     case 'smaller':
-      return props.scaleActive(1 / 1.3) ? `${props.activeLabel()} smaller.` : none
+      return props.scaleActive(1 / 1.3) ? done(`${props.activeLabel()} smaller.`, 'smaller') : none
     case 'closer':
-      return props.pushActive(-0.5) ? `${props.activeLabel()} closer.` : none
+      return props.pushActive(-0.5) ? done(`${props.activeLabel()} closer.`, 'closer') : none
     case 'further':
-      return props.pushActive(0.6) ? `${props.activeLabel()} further away.` : none
+      return props.pushActive(0.6) ? done(`${props.activeLabel()} further away.`, 'further') : none
     case 'delete': {
       const name = props.removeActive()
-      return name ? `${name} deleted.` : none
+      return name ? done(`${name} deleted.`, 'delete') : none
     }
     case 'throw': {
       const name = props.throwActiveAway()
-      return name ? `${name} thrown away.` : none
+      return name ? done(`${name} thrown away.`, 'throw') : none
     }
     case 'clear':
       props.clear()
-      return 'Table cleared.'
+      return done('Table cleared.', 'clear')
   }
 }
 
@@ -247,19 +275,52 @@ function playNova(base64: string): void {
   void novaAudio.play().catch((error) => window.jarvis.log(`nova audio: ${error instanceof Error ? error.message : String(error)}`))
 }
 
+/** Say a short confirmation in Nova's voice. Made once per line, then played from disk. */
+function speakLine(text: string): void {
+  if (novaBusy) return
+  void window.jarvis
+    .novaSay(text)
+    .then((audio) => {
+      if (audio && !novaBusy) playNova(audio)
+    })
+    .catch((error) => window.jarvis.log(`nova line: ${error instanceof Error ? error.message : String(error)}`))
+}
+
+/** Questions where Nova should look through the camera. */
+const LOOK = /\b(look|looking|see|seeing|holding|hold|wearing|this|these|my hands?|in front of|how do i look|camera|room|what am i)\b/
+
+/** The camera picture as Nova sees it: mirrored like the screen, small, and brightened. */
+function cameraPicture(): string | undefined {
+  if (camera.readyState < 2 || !camera.videoWidth) return undefined
+  const width = 512
+  const height = Math.round((width * camera.videoHeight) / camera.videoWidth)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  ctx.filter = 'brightness(1.5) contrast(1.1)'
+  ctx.translate(width, 0)
+  ctx.scale(-1, 1)
+  ctx.drawImage(camera, 0, 0, width, height)
+  return canvas.toDataURL('image/jpeg', 0.75).split(',')[1]
+}
+
 async function askNova(text: string): Promise<void> {
   if (novaBusy) {
     showCaption('Nova: one moment, still thinking about the last one.', 3000)
     return
   }
   novaBusy = true
-  voiceLine = 'Voice: Nova is thinking…'
-  showCaption(`You: ${text}`, 60000)
+  const image = LOOK.test(text.toLowerCase()) ? cameraPicture() : undefined
+  voiceLine = image ? 'Voice: Nova is looking…' : 'Voice: Nova is thinking…'
+  showCaption(`Heard: "${text}" — Nova is ${image ? 'looking' : 'thinking'}…`, 60000)
   try {
-    const answer = await window.jarvis.askNova(text, { active: props.activeLabel(), onStage: props.names() })
+    const answer = await window.jarvis.askNova(text, { active: props.activeLabel(), onStage: props.names() }, image)
     const { say, action } = splitReply(answer.reply)
-    if (action) {
-      status = runAction(action)
+    if (action && !asksForAction(text)) window.jarvis.log(`nova action ignored (not asked for): ${action.kind}`)
+    else if (action) {
+      status = runAction(action).text
       showHint()
     }
     showCaption(`Nova: ${say}`)
@@ -271,34 +332,94 @@ async function askNova(text: string): Promise<void> {
     window.jarvis.log(`nova: ${message}`)
   } finally {
     novaBusy = false
-    voiceLine = 'Voice: ready — "Nova, …" or "Jarvis, …"'
+    voiceLine = 'Voice: ready — "Nova, …", or hold up an open palm'
   }
 }
 
-/** Something was said to the assistant: a quick command runs at once, anything else goes to Nova. */
+/**
+ * Open-palm "listen" gesture: hold an open hand still for a moment and Nova listens without her name.
+ * Listening lasts while the palm is up and a little after, since a sentence ends after you lower your hand.
+ */
+const PALM_HOLD_MS = 600
+const LISTEN_AFTER_MS = 2500
+let palmSince: number | null = null
+let palmLast: { x: number; y: number; t: number } | null = null
+let listenUntil = 0
+let listenSent = false
+
+function listeningNow(): boolean {
+  return performance.now() < listenUntil
+}
+
+function updatePalm(hand: Point[] | null, tip: Point | null, blocked: boolean, now: number): void {
+  const open = Boolean(hand && hand.length >= 21 && [1, 2, 3, 4].every((finger) => fingerExtended(hand, finger)))
+  let speed = 0
+  if (tip && palmLast && now > palmLast.t) speed = (Math.hypot(tip.x - palmLast.x, tip.y - palmLast.y) / (now - palmLast.t)) * 1000
+  palmLast = tip ? { x: tip.x, y: tip.y, t: now } : null
+  // Still and open, and not pointing at the menu.
+  if (open && !blocked && speed < 300) {
+    palmSince ??= now
+    if (now - palmSince >= PALM_HOLD_MS) listenUntil = now + LISTEN_AFTER_MS
+  } else {
+    palmSince = null
+  }
+  syncListening()
+}
+
+function syncListening(): void {
+  const on = listeningNow()
+  if (on === listenSent) return
+  listenSent = on
+  window.jarvis.listen(on)
+  document.body.classList.toggle('listening', on)
+}
+
+/** Something was said: a quick command runs at once, anything else goes to Nova. */
 function heard(text: string): void {
   const { addressed, rest } = stripWake(text)
-  if (!addressed || !rest) return
-  const action = parseCommand(rest)
-  window.jarvis.log(`heard: ${text}${action ? ` → ${action.kind}` : ' → Nova'}`)
+  const palm = listeningNow() || performance.now() < listenUntil + LISTEN_AFTER_MS
+  if ((!addressed && !palm) || !rest) {
+    window.jarvis.log(`heard without wake word: ${text}`)
+    return
+  }
+  const action = parseCommand(rest, props.activeLabel())
+  window.jarvis.log(`heard${addressed ? '' : ' (palm)'}: ${text}${action ? ` → ${action.kind}` : ' → Nova'}`)
   if (action) {
-    status = runAction(action)
+    const outcome = runAction(action)
+    status = outcome.text
     showHint()
-    showCaption(`You: ${rest}`, 2500)
+    showCaption(`Heard: "${rest}"`, 3500)
+    speakLine(outcome.say)
     return
   }
   void askNova(rest)
 }
 
 window.jarvis.onLyra((message) => {
-  if (message.kind === 'ready') voiceLine = 'Voice: ready — "Nova, …" or "Jarvis, …"'
+  if (message.kind === 'ready') voiceLine = 'Voice: ready — "Nova, …", or hold up an open palm'
   else if (message.kind === 'error') voiceLine = `Voice off: ${message.text.slice(0, 60)}`
   else if (message.kind === 'heard') heard(message.text)
+  else if (message.kind === 'unsure') {
+    // Only mention it when it was meant for Nova; background talk stays quiet.
+    if (stripWake(message.text).addressed || listeningNow()) {
+      showCaption(`Not sure I heard you — was it "${stripWake(message.text).rest}"? Try again.`, 4000)
+    }
+    window.jarvis.log(`unsure: ${message.text}`)
+  }
   showStats(lastStats)
 })
 
 // Test hook: act as if a sentence was heard.
 ;(window as unknown as { jarvisHear: (text: string) => void }).jarvisHear = heard
+
+/** Save the table every couple of seconds when something changed, so it is there next time. */
+let savedTable = ''
+function saveTable(): Promise<void> {
+  const json = JSON.stringify(props.snapshot())
+  if (json === savedTable) return Promise.resolve()
+  savedTable = json
+  return window.jarvis.saveTable(JSON.parse(json)).catch((error) => window.jarvis.log(`save table: ${String(error)}`))
+}
 
 function tick(): void {
   requestAnimationFrame(tick)
@@ -307,6 +428,7 @@ function tick(): void {
   const tickNow = performance.now()
   fps.drawCount += 1
   countFps(tickNow)
+  syncListening()
   if (!vision || !pinsCtx || camera.readyState < 2) return
   if (fps.cam > 0 ? !freshFrame : camera.currentTime === lastVideoTime) return
   freshFrame = false
@@ -385,6 +507,10 @@ function tick(): void {
     } else if (primary && primary.grabbing && grabCount < 2) {
       overMenu = Boolean(armedMenu)
     }
+
+    const primaryHand = primary ? frame.hands[handPtrs.indexOf(primary)]?.image ?? null : null
+    updatePalm(primary && !primary.grabbing ? primaryHand : null, primary?.tip ?? null, overMenu, now)
+    if (listeningNow()) menuLine = 'Listening — speak to Nova (no name needed)'
 
     if (primary?.edgeDown && armedMenu && grabCount < 2) {
       confirmMenu(armedMenu)
@@ -478,6 +604,9 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') void window.jarvis.quit()
 })
 
+// The main process calls this before quitting, so the table is saved however Jarvis is closed.
+;(window as unknown as { jarvisSave: () => Promise<void> }).jarvisSave = saveTable
+
 window.addEventListener('resize', sizePins)
 
 requestAnimationFrame(tick)
@@ -486,6 +615,14 @@ async function main(): Promise<void> {
   try {
     sizePins()
     props.resize(window.innerWidth, window.innerHeight)
+    // Put back what was on the table last time, or start with a reactor.
+    const saved = await window.jarvis.loadTable().catch(() => null)
+    const restored = saved ? props.restore(saved) : 0
+    if (!restored) props.castShape('reactor')
+    propLabel = props.activeLabel() ?? ''
+    savedTable = JSON.stringify(props.snapshot())
+    window.setInterval(() => void saveTable(), 2000)
+    if (restored) window.jarvis.log(`table restored: ${restored} shapes`)
     showHint('Starting camera')
     await startCamera()
     watchCameraFrames()

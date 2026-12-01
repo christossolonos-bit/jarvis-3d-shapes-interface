@@ -20,7 +20,10 @@ export const WAKE_WORDS = ['hey jarvis', 'jarvis', 'hey nova', 'nova']
 
 /** Fixed phrases for each action. The speech listener is given exactly these, so they are heard reliably. */
 export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
-  { say: ['take it apart', 'pull it apart', 'break it down', 'explode it', 'show me the parts'], action: { kind: 'apart' } },
+  {
+    say: ['take it apart', 'pull it apart', 'break it down', 'explode it', 'show me the parts', 'open it', 'open it up', 'look inside'],
+    action: { kind: 'apart' },
+  },
   { say: ['put it back together', 'assemble it', 'put it together', 'rebuild it'], action: { kind: 'together' } },
   { say: ['spin it', 'spin'], action: { kind: 'spin' } },
   { say: ['stop', 'stop spinning', 'hold still'], action: { kind: 'stop' } },
@@ -34,7 +37,30 @@ export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
 ]
 
 /** Lead-ins for making a shape: "show me a reactor". */
-export const CAST_WORDS = ['show me', 'give me', 'make', 'build', 'create', 'bring up', 'pull up', 'load']
+export const CAST_WORDS = [
+  'show me how',
+  'show me',
+  'show',
+  'give me',
+  'get me',
+  'bring me',
+  'bring up',
+  'pull up',
+  'open up',
+  'open',
+  'make',
+  'build',
+  'create',
+  'load',
+  'i want to see',
+  'i want',
+  'let me see',
+  'can i see',
+  'can you show me',
+]
+
+/** Lead words that mean "open it up" when the shape is already in focus. */
+const OPEN_WORDS = ['open up', 'open', 'look inside']
 
 function plain(text: string): string {
   return text
@@ -66,11 +92,18 @@ function shapeIn(words: string): string | null {
  * A quick command, with the wake word already removed. Null means it is not one,
  * and the words go to Nova to answer.
  */
-export function parseCommand(rest: string): WorkshopAction | null {
+export function parseCommand(rest: string, activeName: string | null = null): WorkshopAction | null {
   const words = plain(rest)
   if (!words) return null
   for (const entry of PHRASES) {
     if (entry.say.some((phrase) => words === phrase)) return entry.action
+  }
+  // "Open the engine" with an engine already in focus means open it up, not make another.
+  const active = activeName ? SHAPE_KINDS.find((kind) => kind.name.toLowerCase() === activeName.toLowerCase()) : null
+  for (const lead of OPEN_WORDS) {
+    if (active && words.startsWith(`${lead} `) && shapeIn(words.slice(lead.length + 1)) === active.id) {
+      return { kind: 'apart' }
+    }
   }
   for (const lead of CAST_WORDS) {
     if (!words.startsWith(`${lead} `)) continue
@@ -90,6 +123,7 @@ export function commandSentences(): string[] {
         out.add(`${lead} ${name}`)
         out.add(`${lead} a ${name}`)
         out.add(`${lead} the ${name}`)
+        out.add(`${lead} an ${name}`)
       }
     }
   }
@@ -112,4 +146,14 @@ export function splitReply(reply: string): { say: string; action: WorkshopAction
   const kinds: WorkshopAction['kind'][] = ['apart', 'together', 'spin', 'stop', 'bigger', 'smaller', 'closer', 'further', 'delete', 'throw', 'clear']
   const kind = kinds.find((name) => name === words)
   return { say, action: kind ? ({ kind } as WorkshopAction) : null }
+}
+
+/**
+ * Whether the words ask for a change on the table. Nova's action tag is only followed when they do,
+ * so a chat or a question about the room never pulls a model apart by itself.
+ */
+export function asksForAction(text: string): boolean {
+  return /\b(show|make|build|create|load|give|bring|get|open|apart|pieces|parts|inside|together|assemble|rebuild|spin|turn|rotate|stop|bigger|larger|smaller|shrink|closer|nearer|further|back|away|delete|remove|trash|throw|toss|clear|want|let me|can i|could you|can you|please)\b/.test(
+    plain(text),
+  )
 }

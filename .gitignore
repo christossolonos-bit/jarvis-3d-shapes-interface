@@ -3,3 +3,5 @@ dist/
 *.log
 hub.json
 .env
+table.json
+voice-cache/

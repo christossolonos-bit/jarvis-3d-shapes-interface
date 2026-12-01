@@ -11,6 +11,7 @@ import type {
   OpenedWindow,
   PointerAction,
 } from '../src/types'
+import type { TableFile } from '../src/prop-layer'
 import type { NovaAnswer, NovaContext } from './nova'
 
 const api = {
@@ -32,7 +33,14 @@ const api = {
   key: (stroke: KeyStroke): Promise<void> => ipcRenderer.invoke('key', stroke),
   desktopPointer: (action: DesktopPointer): Promise<void> => ipcRenderer.invoke('desktop-pointer', action),
   quit: (): Promise<void> => ipcRenderer.invoke('quit'),
-  askNova: (text: string, context: NovaContext): Promise<NovaAnswer> => ipcRenderer.invoke('nova-ask', { text, context }),
+  askNova: (text: string, context: NovaContext, image?: string): Promise<NovaAnswer> =>
+    ipcRenderer.invoke('nova-ask', { text, context, image }),
+  listen: (on: boolean): void => {
+    ipcRenderer.send('listen', on)
+  },
+  novaSay: (text: string): Promise<string | null> => ipcRenderer.invoke('nova-say', text),
+  loadTable: (): Promise<TableFile | null> => ipcRenderer.invoke('load-table'),
+  saveTable: (table: TableFile): Promise<void> => ipcRenderer.invoke('save-table', table),
   log: (message: string): void => {
     ipcRenderer.send('log', message)
   },

@@ -11,6 +11,7 @@ import type {
   PointerAction,
 } from './types'
 import type { NovaAnswer, NovaContext } from '../electron/nova'
+import type { TableFile } from './prop-layer'
 
 declare global {
   interface Window {
@@ -35,7 +36,13 @@ declare global {
       desktopPointer(action: DesktopPointer): Promise<void>
       quit(): Promise<void>
       /** Ask Nova something. She answers in text, with her voice as mp3 when it works. */
-      askNova(text: string, context: NovaContext): Promise<NovaAnswer>
+      askNova(text: string, context: NovaContext, image?: string): Promise<NovaAnswer>
+      /** A short line in Nova's voice as mp3 base64, made once and cached. Null when there is no voice. */
+      /** Tell the speech listener the open-palm gesture is held, so no wake word is needed. */
+      listen(on: boolean): void
+      novaSay(text: string): Promise<string | null>
+      loadTable(): Promise<TableFile | null>
+      saveTable(table: TableFile): Promise<void>
       log(message: string): void
       onLyra(callback: (message: EarMessage) => void): () => void
     }

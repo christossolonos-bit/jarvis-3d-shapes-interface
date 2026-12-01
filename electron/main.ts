@@ -17,7 +17,8 @@ import { plain } from '../src/desktop'
 import { cardUvToWindowPixel } from '../src/input-map'
 import { SITES } from '../src/sites'
 import { commandSentences } from '../src/voice-commands'
-import { askNova, type NovaContext } from './nova'
+import { createHash } from 'crypto'
+import { askNova, speak, type NovaContext } from './nova'
 import type {
   AppConfig,
   AssetUrls,
@@ -77,6 +78,35 @@ function loadEnv(): void {
   }
 }
 loadEnv()
+
+/** Everything printed also goes to jarvis.log next to the app, fresh each run, to look at afterwards. */
+function logToFile(): void {
+  const file = path.join(__dirname, '..', 'jarvis.log')
+  try {
+    fs.writeFileSync(file, `Jarvis started ${new Date().toISOString()}\n`)
+  } catch {
+    return
+  }
+  const write = (args: unknown[]): void => {
+    const line = args.map((arg) => (typeof arg === 'string' ? arg : arg instanceof Error ? arg.stack ?? arg.message : JSON.stringify(arg))).join(' ')
+    try {
+      fs.appendFileSync(file, `${new Date().toTimeString().slice(0, 8)} ${line}\n`)
+    } catch {
+      /* logging must never stop the app */
+    }
+  }
+  const log = console.log.bind(console)
+  const error = console.error.bind(console)
+  console.log = (...args: unknown[]) => {
+    log(...args)
+    write(args)
+  }
+  console.error = (...args: unknown[]) => {
+    error(...args)
+    write(args)
+  }
+}
+logToFile()
 
 const smoke = process.env.JARVIS_SMOKE === '1'
 const inputSmoke = process.env.JARVIS_INPUT_SMOKE === '1'
@@ -833,26 +863,55 @@ app.whenReady().then(() => {
   ipcMain.handle('desktop-pointer', (_event, message: DesktopPointer) => {
     handleDesktopPointer(message)
   })
-  ipcMain.handle('quit', () => {
-    disengage()
-    app.quit()
-  })
-  ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext }) => {
-    console.log(`[nova] asked: ${payload.text}`)
-    const answer = await askNova(payload.text, payload.context)
+  ipcMain.handle('quit', () => saveThenQuit())
+  ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext; image?: string }) => {
+    console.log(`[nova] asked: ${payload.text}${payload.image ? ' (with a camera picture)' : ''}`)
+    const answer = await askNova(payload.text, payload.context, payload.image)
     console.log(`[nova] replied: ${answer.reply}${answer.voiceError ? ` (voice failed: ${answer.voiceError})` : ''}`)
     return answer
   })
+
+  // Short spoken lines, made once in Nova's voice and kept on disk, so they cost nothing after the first time.
+  ipcMain.handle('nova-say', async (_event, text: string) => {
+    const voice = process.env.FISH_VOICE_NOVA
+    if (!voice || !process.env.FISH_API_KEY) return null
+    const dir = path.join(app.getAppPath(), 'voice-cache')
+    const file = path.join(dir, `${createHash('sha1').update(`${voice}|${text}`).digest('hex').slice(0, 16)}.mp3`)
+    if (fs.existsSync(file)) return fs.readFileSync(file).toString('base64')
+    try {
+      const audio = await speak(text)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(file, Buffer.from(audio, 'base64'))
+      console.log(`[nova] new voice line cached: ${text}`)
+      return audio
+    } catch (error) {
+      console.log(`[nova] voice line failed: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  })
+
+  // The holograms on the table, kept between runs.
+  const tableFile = path.join(app.getAppPath(), 'table.json')
+  ipcMain.handle('load-table', () => {
+    try {
+      return fs.existsSync(tableFile) ? JSON.parse(fs.readFileSync(tableFile, 'utf8')) : null
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle('save-table', (_event, table: unknown) => {
+    fs.writeFileSync(tableFile, JSON.stringify(table))
+  })
+
+  setListening(false)
+  ipcMain.on('listen', (_event, on: boolean) => setListening(Boolean(on)))
 
   ipcMain.on('log', (_event, message: string) => {
     console.log(`[hud] ${message}`)
   })
 
   if (!inputSmoke) {
-    globalShortcut.register('Escape', () => {
-      disengage()
-      app.quit()
-    })
+    globalShortcut.register('Escape', () => void saveThenQuit())
   }
 
   createWindow()
@@ -896,7 +955,7 @@ app.whenReady().then(() => {
     }
     setTimeout(() => {
       for (const hwnd of attached) closeWindow(hwnd)
-      app.quit()
+      void saveThenQuit()
     }, smokeMs)
   }
 
@@ -983,6 +1042,34 @@ async function startLyraEar(): Promise<void> {
   })
 }
 
+/** Let the page save the table, then quit. Never waits more than a second. */
+let quitStarted = false
+async function saveThenQuit(): Promise<void> {
+  if (quitStarted) return
+  quitStarted = true
+  const page = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
+  if (page) {
+    await Promise.race([
+      page.executeJavaScript('window.jarvisSave ? window.jarvisSave() : null').catch(() => null),
+      new Promise((resolve) => setTimeout(resolve, 1000)),
+    ])
+  }
+  disengage()
+  app.quit()
+}
+
+/** Exists while the open-palm gesture is held, so the listener needs no wake word. */
+const LISTEN_FLAG = path.join(os.tmpdir(), 'jarvis-palm-listen.flag')
+
+function setListening(on: boolean): void {
+  try {
+    if (on) fs.writeFileSync(LISTEN_FLAG, 'on')
+    else fs.rmSync(LISTEN_FLAG, { force: true })
+  } catch {
+    /* the gesture just won't switch the listener */
+  }
+}
+
 /** Start the speech listener for Nova's quick commands and free talk. */
 async function startNovaEar(): Promise<void> {
   const script = path.join(app.getAppPath(), 'scripts', 'nova-ear.ps1')
@@ -991,7 +1078,7 @@ async function startNovaEar(): Promise<void> {
   if (quitting) return
   const child = spawn(
     'powershell.exe',
-    ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sentences', sentencesFile],
+    ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sentences', sentencesFile, '-Flag', LISTEN_FLAG],
     { windowsHide: true },
   )
   lyraEar = child
@@ -1003,7 +1090,10 @@ async function startNovaEar(): Promise<void> {
     if (line === 'READY') return tellEar({ kind: 'ready', text: '' })
     if (line.startsWith('ERR ')) return tellEar({ kind: 'error', text: line.slice(4) })
     const heard = line.match(/^HEARD \S+ (.+)$/)
-    if (heard) tellEar({ kind: 'heard', text: heard[1] })
+    if (heard) return tellEar({ kind: 'heard', text: heard[1] })
+    // Too unclear to act on, but shown on screen so you can see what Windows thought you said.
+    const unsure = line.match(/^QUIET \S+ (.+)$/)
+    if (unsure) tellEar({ kind: 'unsure', text: unsure[1] })
   }
   child.stdout?.on('data', (chunk: Buffer) => {
     const decoded = chunk.length >= 2 && chunk[1] === 0 ? chunk.toString('utf16le') : chunk.toString('utf8')
@@ -1022,6 +1112,7 @@ app.on('will-quit', () => {
   quitting = true
   disengage()
   lyraEar?.kill()
+  setListening(false)
   globalShortcut.unregisterAll()
 })
 

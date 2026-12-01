@@ -24,7 +24,7 @@ import { siteFor, youtubeMusicSearchUrl, youtubeSearchUrl } from './sites'
 import { layoutBeside } from './beside'
 import { depthFromSpan, MAX_DEPTH, MIN_DEPTH } from './depth'
 import { partsOf, SHAPE_KINDS } from './shapes'
-import { commandSentences, parseCommand, splitReply, stripWake } from './voice-commands'
+import { asksForAction, commandSentences, parseCommand, splitReply, stripWake } from './voice-commands'
 import { dampSpin, isThrow, releaseVelocity, swipeSpin, trimTrail } from './fling'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { closedFingers, edgeAt, fingerExtended, grabPoint, isGrabbing } from './fingers'
@@ -622,5 +622,19 @@ assert(replyB.action?.kind === 'cast' && replyB.action.shapeId === 'drone', 'Nov
 const replyC = splitReply('I am fine, thanks for asking.')
 assert(replyC.action === null && replyC.say === 'I am fine, thanks for asking.', 'a plain reply has no action')
 assert(splitReply('Sure. [[do: dance]]').action === null, 'an unknown action is ignored')
+
+// "Open" works for making a shape, and opens it up when that shape is already in focus.
+const openCmd = parseCommand('open the engine')
+assert(openCmd?.kind === 'cast' && openCmd.shapeId === 'engine', 'open the engine makes an engine')
+assert(parseCommand('open the engine', 'Engine')?.kind === 'apart', 'open the engine opens it up when it is in focus')
+assert(parseCommand('open it up')?.kind === 'apart', 'open it up pulls the model apart')
+const howCmd = parseCommand('show me how an engine is built')
+assert(howCmd?.kind === 'cast' && howCmd.shapeId === 'engine', 'show me how an engine is built makes an engine')
+assert(commandSentences().includes('open the engine'), 'the listener knows "open the engine"')
+
+assert(!asksForAction('what do you see in the room'), 'a question about the room asks for no action')
+assert(!asksForAction('how are you today'), 'small talk asks for no action')
+assert(asksForAction('i want to see what is inside the reactor'), 'wanting to see inside asks for an action')
+assert(asksForAction('could you open the drone'), 'a polite request asks for an action')
 
 console.log('self-check ok')

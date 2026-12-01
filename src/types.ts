@@ -18,7 +18,7 @@ export type AppConfig = {
 }
 
 /** What the voice listener reports to the screen. */
-export type EarMessage = { kind: 'heard' | 'ready' | 'error'; text: string }
+export type EarMessage = { kind: 'heard' | 'unsure' | 'ready' | 'error'; text: string }
 
 export type InstalledApp = {
   name: string
