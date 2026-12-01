@@ -27,6 +27,20 @@
         object-fit: cover;
         filter: brightness(0.8) contrast(1.08) saturate(0.85);
       }
+      /* Camera picture hidden: a dark holographic room instead. Tracking still uses the camera. */
+      body:not(.camera-on) #camera {
+        opacity: 0;
+      }
+      body:not(.camera-on) #stage {
+        background:
+          radial-gradient(ellipse at 50% 45%, rgba(20, 70, 100, 0.55), transparent 62%),
+          repeating-linear-gradient(90deg, rgba(90, 200, 255, 0.05) 0 1px, transparent 1px 64px),
+          repeating-linear-gradient(0deg, rgba(90, 200, 255, 0.05) 0 1px, transparent 1px 64px),
+          linear-gradient(180deg, #020a12, #01060c);
+      }
+      #camera {
+        transition: opacity 0.4s;
+      }
       #vignette {
         position: absolute;
         inset: 0;

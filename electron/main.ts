@@ -18,6 +18,7 @@ import { cardUvToWindowPixel } from '../src/input-map'
 import { SITES } from '../src/sites'
 import { commandSentences, setLaunchables } from '../src/voice-commands'
 import { deckItems, launchItem, loadDeck, openFolder } from './deck'
+import { isNoise, transcribe, vocabulary, whisperReady } from './whisper'
 import { createHash } from 'crypto'
 import { askNova, speak, type NovaContext } from './nova'
 import type {
@@ -896,6 +897,20 @@ app.whenReady().then(() => {
     if (result.ok) setTimeout(stepAside, 700)
     return result
   })
+  // Whisper: an accurate transcript of one spoken sentence. Null when there is no key or nothing was said.
+  ipcMain.handle('whisper-ready', () => whisperReady())
+  ipcMain.handle('transcribe', async (_event, wav: ArrayBuffer) => {
+    if (!whisperReady()) return null
+    const started = Date.now()
+    try {
+      const text = await transcribe(wav, vocabulary(deckItems(loadDeck(app.getAppPath()))))
+      console.log(`[whisper] ${Date.now() - started} ms: ${text}`)
+      return isNoise(text) ? null : text
+    } catch (error) {
+      console.log(`[whisper] failed: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  })
   ipcMain.handle('step-aside', () => stepAside())
   ipcMain.handle('come-back', () => comeBack())
   ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext; image?: string }) => {
@@ -1152,11 +1167,11 @@ async function startNovaEar(): Promise<void> {
     console.log(`[ear] ${line}`)
     if (line === 'READY') return tellEar({ kind: 'ready', text: '' })
     if (line.startsWith('ERR ')) return tellEar({ kind: 'error', text: line.slice(4) })
-    const heard = line.match(/^HEARD \S+ (.+)$/)
-    if (heard) return tellEar({ kind: 'heard', text: heard[1] })
-    // Too unclear to act on, but shown on screen so you can see what Windows thought you said.
-    const unsure = line.match(/^QUIET \S+ (.+)$/)
-    if (unsure) tellEar({ kind: 'unsure', text: unsure[1] })
+    // HEARD/QUIET <confidence> [<phrase list>] <text>. QUIET is too unclear to act on as it is.
+    const match = line.match(/^(HEARD|QUIET) \S+ (?:\[([^\]]+)\] )?(.+)$/)
+    if (!match) return
+    const list = match[2]?.includes('command') ? 'command' : 'talk'
+    tellEar({ kind: match[1] === 'HEARD' ? 'heard' : 'unsure', text: match[3], list })
   }
   child.stdout?.on('data', (chunk: Buffer) => {
     const decoded = chunk.length >= 2 && chunk[1] === 0 ? chunk.toString('utf16le') : chunk.toString('utf8')

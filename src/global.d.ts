@@ -46,6 +46,10 @@ declare global {
       /** Open an app or start a project; Jarvis then steps aside. */
       deckLaunch(id: string): Promise<{ ok: boolean; text: string }>
       deckFolder(id: string): Promise<{ ok: boolean; text: string }>
+      /** Whether Whisper (Groq) is set up for accurate transcripts. */
+      whisperReady(): Promise<boolean>
+      /** Whisper's transcript of a spoken sentence (16 kHz WAV), or null. */
+      transcribe(wav: ArrayBuffer): Promise<string | null>
       stepAside(): Promise<void>
       comeBack(): Promise<void>
       onVisibility(callback: (shown: boolean) => void): () => void

@@ -5,6 +5,7 @@ import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
 import { createPropLayer, MAX_SHAPES } from './prop-layer'
 import { createDeckPanel } from './deck-panel'
+import { createMic } from './mic'
 import { createShapeMenu, type ShapeMenuHit } from './shape-menu'
 import { shapeKind, type ShapeKind } from './shapes'
 import type { DeckItem, Point } from './types'
@@ -285,8 +286,33 @@ function runAction(action: WorkshopAction): Outcome {
     case 'back':
       void window.jarvis.comeBack()
       return { text: 'Back.', say: "I'm back." }
+    case 'camera':
+      setCameraShown(action.on)
+      return action.on
+        ? { text: 'Camera picture on.', say: 'Camera on.' }
+        : { text: 'Camera picture off — your hands still show as pinpoints.', say: 'Camera off.' }
   }
 }
+
+/**
+ * The camera picture behind the holograms. Off by default: the hands still show as pinpoints,
+ * tracking keeps running, and Nova can still look when asked.
+ */
+function setCameraShown(on: boolean): void {
+  document.body.classList.toggle('camera-on', on)
+  try {
+    localStorage.setItem('jarvis.camera', on ? 'on' : 'off')
+  } catch {
+    /* remembering is optional */
+  }
+}
+setCameraShown((() => {
+  try {
+    return localStorage.getItem('jarvis.camera') === 'on'
+  } catch {
+    return false
+  }
+})())
 
 /** Open a deck app or project. Jarvis steps aside afterwards so it is not covering it. */
 function openDeckItem(item: DeckItem, folder = false): void {
@@ -365,7 +391,7 @@ async function askNova(text: string): Promise<void> {
     window.jarvis.log(`nova: ${message}`)
   } finally {
     novaBusy = false
-    voiceLine = 'Voice: ready — "Nova, …", or hold up an open palm'
+    voiceLine = voiceReadyLine()
   }
 }
 
@@ -428,16 +454,57 @@ function heard(text: string): void {
   void askNova(rest)
 }
 
-window.jarvis.onLyra((message) => {
-  if (message.kind === 'ready') voiceLine = 'Voice: ready — "Nova, …", or hold up an open palm'
-  else if (message.kind === 'error') voiceLine = `Voice off: ${message.text.slice(0, 60)}`
-  else if (message.kind === 'heard') heard(message.text)
-  else if (message.kind === 'unsure') {
-    // Only mention it when it was meant for Nova; background talk stays quiet.
-    if (stripWake(message.text).addressed || listeningNow()) {
-      showCaption(`Not sure I heard you — was it "${stripWake(message.text).rest}"? Try again.`, 4000)
+/**
+ * Two ears. Windows' recognizer is instant and good at the fixed commands, so those act at once.
+ * For free talk, and for anything it was unsure of, the same sentence from the microphone
+ * goes to Whisper, which hears natural speech far better.
+ */
+const mic = createMic()
+let whisperOn = false
+let micOn = false
+
+function voiceReadyLine(): string {
+  return `Voice: ready${whisperOn ? ' · Whisper on' : micOn ? ' · Whisper off (no Groq key)' : ''} — "Nova, …" or open palm`
+}
+
+async function refineAndHandle(text: string, sure: boolean, list: 'command' | 'talk'): Promise<void> {
+  const addressed = stripWake(text).addressed
+  const palm = listeningNow() || performance.now() < listenUntil + LISTEN_AFTER_MS
+  // Background talk that was not meant for Nova is never sent anywhere.
+  if (!addressed && !palm) {
+    window.jarvis.log(`heard without wake word: ${text}`)
+    return
+  }
+  // A clear quick command: act now, no need to ask Whisper.
+  if (sure && list === 'command') {
+    heard(text)
+    return
+  }
+  if (whisperOn) {
+    showCaption('Listening closely…', 4000)
+    const clip = await mic.lastUtterance()
+    const better = clip ? await window.jarvis.transcribe(await clip.arrayBuffer()).catch(() => null) : null
+    if (better) {
+      // Windows heard the wake word; Whisper may have spelled it differently or dropped it.
+      const final = addressed && !stripWake(better).addressed ? `nova ${better}` : better
+      window.jarvis.log(`whisper: "${better}" (windows heard "${text}")`)
+      heard(final)
+      return
     }
-    window.jarvis.log(`unsure: ${message.text}`)
+  }
+  if (sure) {
+    heard(text)
+    return
+  }
+  showCaption(`Not sure I heard you — was it "${stripWake(text).rest}"? Try again.`, 4000)
+  window.jarvis.log(`unsure: ${text}`)
+}
+
+window.jarvis.onLyra((message) => {
+  if (message.kind === 'ready') voiceLine = voiceReadyLine()
+  else if (message.kind === 'error') voiceLine = `Voice off: ${message.text.slice(0, 60)}`
+  else if (message.kind === 'heard' || message.kind === 'unsure') {
+    void refineAndHandle(message.text, message.kind === 'heard', message.list ?? 'talk')
   }
   showStats(lastStats)
 })
@@ -696,6 +763,16 @@ async function main(): Promise<void> {
     showHint('Starting camera')
     await startCamera()
     watchCameraFrames()
+    // The microphone for Whisper. Voice commands still work without it.
+    whisperOn = await window.jarvis.whisperReady().catch(() => false)
+    try {
+      await mic.start()
+      micOn = true
+    } catch (error) {
+      whisperOn = false
+      window.jarvis.log(`microphone for Whisper: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (voiceLine.startsWith('Voice: ready')) voiceLine = voiceReadyLine()
     status = 'Loading hand tracking'
     showHint()
     vision = await createVision(await window.jarvis.assets(), { face: false })

@@ -18,6 +18,7 @@ export type WorkshopAction =
   | { kind: 'launch'; id: string }
   | { kind: 'folder'; id: string }
   | { kind: 'hide' }
+  | { kind: 'camera'; on: boolean }
   | { kind: 'back' }
 
 /** Apps and projects on the command deck, which voice can open. Set once the deck is loaded. */
@@ -34,7 +35,11 @@ function launchableIn(words: string): string | null {
   const names = launchables.flatMap((item) => [item.name, ...(item.also ?? [])].map((name) => ({ id: item.id, name: plain(name) })))
   names.sort((a, b) => b.name.length - a.name.length)
   const padded = ` ${words} `
-  return names.find((entry) => entry.name && padded.includes(` ${entry.name} `))?.id ?? null
+  const spaced = names.find((entry) => entry.name && padded.includes(` ${entry.name} `))
+  if (spaced) return spaced.id
+  // Whisper may join or split words ("StoryMaker", "You Tube"): compare without spaces too.
+  const squashed = words.replace(/ /g, '')
+  return names.find((entry) => entry.name.length >= 4 && squashed.includes(entry.name.replace(/ /g, '')))?.id ?? null
 }
 
 /** Words that wake the assistant. */
@@ -58,6 +63,8 @@ export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
   { say: ['clear', 'clear all', 'clear everything', 'clear the table'], action: { kind: 'clear' } },
   { say: ['come back', 'show yourself', 'back to the workshop', 'show the workshop', 'open the workshop'], action: { kind: 'back' } },
   { say: ['step aside', 'hide', 'go away', 'minimize', 'hide the workshop'], action: { kind: 'hide' } },
+  { say: ['show the camera', 'camera on', 'show me the camera', 'turn the camera on', 'show me'], action: { kind: 'camera', on: true } },
+  { say: ['hide the camera', 'camera off', 'turn the camera off', 'hide me'], action: { kind: 'camera', on: false } },
 ]
 
 /** Lead-ins for making a shape: "show me a reactor". */

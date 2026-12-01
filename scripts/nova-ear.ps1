@@ -1,7 +1,8 @@
 # Listens on the default microphone for the workshop assistant and prints one line per sentence.
 #   READY                      the listener is running
-#   HEARD <confidence> <text>  something said to the assistant, such as "nova take it apart"
-#   QUIET <confidence> <text>  something too unclear to act on
+#   HEARD <confidence> [<list>] <text>  something said, such as "nova take it apart"
+#   QUIET <confidence> [<list>] <text>  something too unclear to act on
+#   <list> is which phrases matched: command, talk, free command or free talk
 #   ERR <message>              the listener could not start, or lost the microphone
 #
 # -Sentences  a text file with one quick command per line, without the wake word
@@ -95,7 +96,8 @@ while ($true) {
     $text = ([string]$result.Text).Trim()
     if (-not $text) { continue }
     $label = if ($result.Confidence -ge $Floor) { 'HEARD' } else { 'QUIET' }
-    Say ($label + ' ' + (Fixed $result.Confidence) + ' ' + $text)
+    $list = if ($result.Grammar -and $result.Grammar.Name) { $result.Grammar.Name } else { 'talk' }
+    Say ($label + ' ' + (Fixed $result.Confidence) + ' [' + $list + '] ' + $text)
   } catch {
     Say ('ERR ' + $_.Exception.Message)
     if ($Wave) { break }
