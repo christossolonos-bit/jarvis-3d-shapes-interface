@@ -1,0 +1,23 @@
+{
+  "apps": [
+    {
+      "id": "notepad",
+      "name": "Notepad",
+      "exe": "C:\\Windows\\System32\\notepad.exe",
+      "args": [],
+      "titleIncludes": "Notepad"
+    },
+    {
+      "id": "edge",
+      "name": "Edge",
+      "exe": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "args": [
+        "--new-window",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "https://example.com"
+      ],
+      "titleIncludes": "Edge"
+    }
+  ]
+}

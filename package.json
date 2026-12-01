@@ -1,0 +1,22 @@
+{
+  "name": "jarvis-hand-interface",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs && node dist/self-check.js && tsc --noEmit",
+    "start": "node build.mjs && electron ."
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "electron": "^33.4.11",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.22",
+    "koffi": "^2.11.0",
+    "three": "^0.170.0"
+  }
+}
