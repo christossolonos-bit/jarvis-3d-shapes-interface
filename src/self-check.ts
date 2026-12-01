@@ -22,6 +22,10 @@ import { createPinchTracker } from './pinch'
 import { depthFromHand, handToWorld, isPinching, palmBasis } from './hand-space'
 import { siteFor, youtubeMusicSearchUrl, youtubeSearchUrl } from './sites'
 import { layoutBeside } from './beside'
+import { depthFromSpan, MAX_DEPTH, MIN_DEPTH } from './depth'
+import { partsOf, SHAPE_KINDS } from './shapes'
+import { commandSentences, parseCommand, splitReply, stripWake } from './voice-commands'
+import { dampSpin, isThrow, releaseVelocity, swipeSpin, trimTrail } from './fling'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { closedFingers, edgeAt, fingerExtended, grabPoint, isGrabbing } from './fingers'
 import { coverRect, reachPoint, tipToNdc } from './hub-math'
@@ -551,5 +555,72 @@ for (let frame = 0; frame < 10; frame += 1) {
 assert(0.64 - fastOut.x < 0.06, 'a fast sweep is followed closely')
 const snapped = smoother.next('Left', { x: 0.2, y: 0.2 }, true, 400)
 assert(snapped.x === 0.2 && snapped.y === 0.2, 'making a fist jumps straight to the grab point')
+
+// Fling: a fast release throws, a slow drag does not; a swipe spins and the spin dies down.
+const trailOf = (speedPxPerS: number, slowDownAtEnd = false) => {
+  const trail: Array<{ x: number; y: number; t: number }> = []
+  let x = 0
+  for (let t = 0; t <= 300; t += 16) {
+    const speed = slowDownAtEnd && t > 240 ? speedPxPerS * 0.3 : speedPxPerS
+    x += (speed * 16) / 1000
+    trail.push({ x, y: 500, t })
+  }
+  trimTrail(trail, 300)
+  return trail
+}
+const trimmed = trailOf(500)
+assert(trimmed.length > 2 && trimmed[0].t >= 100, 'trim keeps only the last 200 ms')
+assert(!isThrow(releaseVelocity(trailOf(500))), 'a slow drag is not a throw')
+assert(isThrow(releaseVelocity(trailOf(2200))), 'a fast fling is a throw')
+assert(isThrow(releaseVelocity(trailOf(2200, true))), 'a fling still counts when the hand slows as the fist opens')
+assert(!isThrow(releaseVelocity([])), 'no trail, no throw')
+
+const calm = swipeSpin({ x: 0, y: 0 }, { x: 300, y: 0 }, 120)
+assert(calm.x === 0 && calm.y === 0, 'reaching for a shape does not spin it')
+const swiped = swipeSpin({ x: 0, y: 0 }, { x: 1600, y: 0 }, 120)
+assert(swiped.y > 1 && swiped.x === 0, 'a sideways swipe spins around the vertical axis')
+const swipedBack = swipeSpin({ x: 0, y: 0 }, { x: -1600, y: 0 }, 120)
+assert(swipedBack.y < -1, 'swiping the other way spins the other way')
+let spin = swiped
+for (let i = 0; i < 400; i += 1) spin = dampSpin(spin, 1 / 60)
+assert(spin.x === 0 && spin.y === 0, 'a spin comes to rest')
+const huge = swipeSpin({ x: 0, y: 0 }, { x: 999999, y: 0 }, 40)
+assert(huge.y <= 14, 'spin speed is capped')
+
+// Depth: a bigger-looking hand brings the shape closer; small wobbles do nothing.
+assert(depthFromSpan(2, 0.1, 0.1) === 2, 'same hand size keeps the depth')
+assert(depthFromSpan(2, 0.1, 0.103) === 2, 'a small wobble in hand size is ignored')
+assert(depthFromSpan(2, 0.1, 0.14) < 1.6, 'pushing the fist toward the camera brings the shape closer')
+assert(depthFromSpan(2, 0.1, 0.07) > 2.6, 'pulling the fist back sends the shape away')
+assert(depthFromSpan(2, 0.1, 1) === MIN_DEPTH && depthFromSpan(2, 0.1, 0.001) === MAX_DEPTH, 'depth stays in range')
+
+// Models: every model has a core piece that stays put and pieces that move.
+for (const kind of SHAPE_KINDS.filter((item) => item.parts)) {
+  const parts = partsOf(kind)
+  assert(parts.length > 3, `${kind.name} has several pieces`)
+  assert(parts.some((part) => part.out.every((v) => v === 0)), `${kind.name} has a core piece`)
+  assert(parts.filter((part) => part.out.some((v) => v !== 0)).length >= 3, `${kind.name} has pieces that move apart`)
+}
+assert(partsOf(SHAPE_KINDS.find((kind) => kind.id === 'box')!).length === 1, 'a simple shape is one piece')
+
+// Voice: wake words, quick commands, and what goes to Nova instead.
+assert(stripWake('Jarvis, take it apart').addressed, 'the wake word is found')
+assert(!stripWake('take it apart').addressed, 'words without the wake word are ignored')
+assert(stripWake('hey Nova spin it').rest === 'spin it', 'the wake word is removed')
+assert(parseCommand('take it apart')?.kind === 'apart', 'take it apart pulls the model apart')
+assert(parseCommand('put it back together')?.kind === 'together', 'put it back together rebuilds it')
+const castCmd = parseCommand('show me the engine')
+assert(castCmd?.kind === 'cast' && castCmd.shapeId === 'engine', 'show me the engine makes an engine')
+const knotCmd = parseCommand('make a torus knot')
+assert(knotCmd?.kind === 'cast' && knotCmd.shapeId === 'torus-knot', 'longer names win over shorter ones')
+assert(parseCommand('how are you today') === null, 'free talk goes to Nova')
+assert(commandSentences().includes('show me a reactor'), 'the listener knows how to ask for a reactor')
+const replyA = splitReply('Pulling it apart for you. [[do: apart]]')
+assert(replyA.say === 'Pulling it apart for you.' && replyA.action?.kind === 'apart', 'Nova can pull a model apart')
+const replyB = splitReply('Here comes a drone. [[do: cast drone]]')
+assert(replyB.action?.kind === 'cast' && replyB.action.shapeId === 'drone', 'Nova can make a shape')
+const replyC = splitReply('I am fine, thanks for asking.')
+assert(replyC.action === null && replyC.say === 'I am fine, thanks for asking.', 'a plain reply has no action')
+assert(splitReply('Sure. [[do: dance]]').action === null, 'an unknown action is ignored')
 
 console.log('self-check ok')

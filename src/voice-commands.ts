@@ -1,0 +1,115 @@
+import { SHAPE_KINDS, spokenNames } from './shapes'
+
+/** Something the workshop can do, from a quick spoken command or from Nova's reply. */
+export type WorkshopAction =
+  | { kind: 'cast'; shapeId: string }
+  | { kind: 'apart' }
+  | { kind: 'together' }
+  | { kind: 'spin' }
+  | { kind: 'stop' }
+  | { kind: 'bigger' }
+  | { kind: 'smaller' }
+  | { kind: 'closer' }
+  | { kind: 'further' }
+  | { kind: 'delete' }
+  | { kind: 'throw' }
+  | { kind: 'clear' }
+
+/** Words that wake the assistant. */
+export const WAKE_WORDS = ['hey jarvis', 'jarvis', 'hey nova', 'nova']
+
+/** Fixed phrases for each action. The speech listener is given exactly these, so they are heard reliably. */
+export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
+  { say: ['take it apart', 'pull it apart', 'break it down', 'explode it', 'show me the parts'], action: { kind: 'apart' } },
+  { say: ['put it back together', 'assemble it', 'put it together', 'rebuild it'], action: { kind: 'together' } },
+  { say: ['spin it', 'spin'], action: { kind: 'spin' } },
+  { say: ['stop', 'stop spinning', 'hold still'], action: { kind: 'stop' } },
+  { say: ['make it bigger', 'bigger', 'enlarge it'], action: { kind: 'bigger' } },
+  { say: ['make it smaller', 'smaller', 'shrink it'], action: { kind: 'smaller' } },
+  { say: ['bring it closer', 'closer', 'come closer'], action: { kind: 'closer' } },
+  { say: ['push it back', 'further', 'send it back'], action: { kind: 'further' } },
+  { say: ['delete it', 'delete that', 'remove it', 'trash it'], action: { kind: 'delete' } },
+  { say: ['throw it away', 'get rid of it', 'toss it'], action: { kind: 'throw' } },
+  { say: ['clear', 'clear all', 'clear everything', 'clear the table'], action: { kind: 'clear' } },
+]
+
+/** Lead-ins for making a shape: "show me a reactor". */
+export const CAST_WORDS = ['show me', 'give me', 'make', 'build', 'create', 'bring up', 'pull up', 'load']
+
+function plain(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Remove the wake word. `addressed` is false when the words were not spoken to the assistant. */
+export function stripWake(text: string): { addressed: boolean; rest: string } {
+  const words = plain(text)
+  for (const wake of WAKE_WORDS) {
+    if (words === wake) return { addressed: true, rest: '' }
+    if (words.startsWith(`${wake} `)) return { addressed: true, rest: words.slice(wake.length + 1) }
+  }
+  return { addressed: false, rest: words }
+}
+
+function shapeIn(words: string): string | null {
+  // Longest names first, so "torus knot" wins over "torus".
+  const names = SHAPE_KINDS.flatMap((kind) => spokenNames(kind).map((name) => ({ id: kind.id, name: plain(name) })))
+  names.sort((a, b) => b.name.length - a.name.length)
+  const padded = ` ${words} `
+  return names.find((entry) => padded.includes(` ${entry.name} `))?.id ?? null
+}
+
+/**
+ * A quick command, with the wake word already removed. Null means it is not one,
+ * and the words go to Nova to answer.
+ */
+export function parseCommand(rest: string): WorkshopAction | null {
+  const words = plain(rest)
+  if (!words) return null
+  for (const entry of PHRASES) {
+    if (entry.say.some((phrase) => words === phrase)) return entry.action
+  }
+  for (const lead of CAST_WORDS) {
+    if (!words.startsWith(`${lead} `)) continue
+    const shapeId = shapeIn(words.slice(lead.length + 1))
+    if (shapeId) return { kind: 'cast', shapeId }
+  }
+  return null
+}
+
+/** Every sentence the speech listener should know, without the wake word. */
+export function commandSentences(): string[] {
+  const out = new Set<string>()
+  for (const entry of PHRASES) for (const phrase of entry.say) out.add(phrase)
+  for (const kind of SHAPE_KINDS) {
+    for (const name of spokenNames(kind)) {
+      for (const lead of CAST_WORDS) {
+        out.add(`${lead} ${name}`)
+        out.add(`${lead} a ${name}`)
+        out.add(`${lead} the ${name}`)
+      }
+    }
+  }
+  return [...out]
+}
+
+/**
+ * Nova may end a reply with one action, such as [[do: apart]] or [[do: cast engine]].
+ * Returns the words to say, without the tag, and the action if it is a known one.
+ */
+export function splitReply(reply: string): { say: string; action: WorkshopAction | null } {
+  const match = reply.match(/\[\[\s*do\s*:\s*([^\]]+?)\s*\]\]/i)
+  const say = reply.replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim()
+  if (!match) return { say, action: null }
+  const words = plain(match[1])
+  if (words.startsWith('cast ')) {
+    const shapeId = shapeIn(words.slice(5)) ?? SHAPE_KINDS.find((kind) => kind.id === words.slice(5).replace(/ /g, '-'))?.id
+    return { say, action: shapeId ? { kind: 'cast', shapeId } : null }
+  }
+  const kinds: WorkshopAction['kind'][] = ['apart', 'together', 'spin', 'stop', 'bigger', 'smaller', 'closer', 'further', 'delete', 'throw', 'clear']
+  const kind = kinds.find((name) => name === words)
+  return { say, action: kind ? ({ kind } as WorkshopAction) : null }
+}

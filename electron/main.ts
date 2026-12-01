@@ -16,6 +16,8 @@ import path from 'path'
 import { plain } from '../src/desktop'
 import { cardUvToWindowPixel } from '../src/input-map'
 import { SITES } from '../src/sites'
+import { commandSentences } from '../src/voice-commands'
+import { askNova, type NovaContext } from './nova'
 import type {
   AppConfig,
   AssetUrls,
@@ -63,6 +65,18 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ])
+
+/** Read keys from the .env file next to the app. Values already set in the environment win. */
+function loadEnv(): void {
+  const file = path.join(__dirname, '..', '.env')
+  if (!fs.existsSync(file)) return
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
+    if (!match || process.env[match[1]] !== undefined) continue
+    process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2')
+  }
+}
+loadEnv()
 
 const smoke = process.env.JARVIS_SMOKE === '1'
 const inputSmoke = process.env.JARVIS_INPUT_SMOKE === '1'
@@ -823,6 +837,13 @@ app.whenReady().then(() => {
     disengage()
     app.quit()
   })
+  ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext }) => {
+    console.log(`[nova] asked: ${payload.text}`)
+    const answer = await askNova(payload.text, payload.context)
+    console.log(`[nova] replied: ${answer.reply}${answer.voiceError ? ` (voice failed: ${answer.voiceError})` : ''}`)
+    return answer
+  })
+
   ipcMain.on('log', (_event, message: string) => {
     console.log(`[hud] ${message}`)
   })
@@ -835,7 +856,8 @@ app.whenReady().then(() => {
   }
 
   createWindow()
-  // Hand sandbox only — voice and app desk stay off.
+  // Nova listens for voice commands. Tests skip the microphone.
+  if (!windowed && process.env.JARVIS_VOICE !== '0') void startNovaEar()
 
   if (smoke) {
     if (smokeSay) setTimeout(() => tellEar({ kind: 'heard', text: smokeSay }), 9000)
@@ -861,6 +883,16 @@ app.whenReady().then(() => {
           .executeJavaScript(`window.jarvisType(${JSON.stringify(smokeType)})`)
           .catch((error) => console.error(error))
       }, after)
+    }
+    // JARVIS_SMOKE_SHOT=path saves a picture of the window just before the test ends.
+    const shot = process.env.JARVIS_SMOKE_SHOT
+    if (shot) {
+      setTimeout(() => {
+        void mainWindow?.webContents
+          .capturePage()
+          .then((image) => fs.writeFileSync(shot, image.toPNG()))
+          .catch((error) => console.error(error))
+      }, Math.max(1000, smokeMs - 1500))
     }
     setTimeout(() => {
       for (const hwnd of attached) closeWindow(hwnd)
@@ -935,6 +967,41 @@ async function startLyraEar(): Promise<void> {
       return
     }
     console.log(`[ear] ${line}`)
+    const heard = line.match(/^HEARD \S+ (.+)$/)
+    if (heard) tellEar({ kind: 'heard', text: heard[1] })
+  }
+  child.stdout?.on('data', (chunk: Buffer) => {
+    const decoded = chunk.length >= 2 && chunk[1] === 0 ? chunk.toString('utf16le') : chunk.toString('utf8')
+    buffer += decoded
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() ?? ''
+    lines.forEach(read)
+  })
+  child.on('error', (error) => tellEar({ kind: 'error', text: error.message }))
+  child.on('exit', () => {
+    if (lyraEar === child) lyraEar = null
+  })
+}
+
+/** Start the speech listener for Nova's quick commands and free talk. */
+async function startNovaEar(): Promise<void> {
+  const script = path.join(app.getAppPath(), 'scripts', 'nova-ear.ps1')
+  const sentencesFile = path.join(os.tmpdir(), 'jarvis-nova-sentences.txt')
+  fs.writeFileSync(sentencesFile, commandSentences().join('\n'), 'utf8')
+  if (quitting) return
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sentences', sentencesFile],
+    { windowsHide: true },
+  )
+  lyraEar = child
+  let buffer = ''
+  const read = (text: string): void => {
+    const line = text.replace(/^\uFEFF/, '').trim()
+    if (!line) return
+    console.log(`[ear] ${line}`)
+    if (line === 'READY') return tellEar({ kind: 'ready', text: '' })
+    if (line.startsWith('ERR ')) return tellEar({ kind: 'error', text: line.slice(4) })
     const heard = line.match(/^HEARD \S+ (.+)$/)
     if (heard) tellEar({ kind: 'heard', text: heard[1] })
   }

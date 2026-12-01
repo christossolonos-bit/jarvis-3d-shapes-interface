@@ -49,19 +49,25 @@ async function makeHands(fileset: Awaited<ReturnType<typeof FilesetResolver.forV
   })
 }
 
-export async function createVision(urls: AssetUrls) {
+/** `face: false` skips loading the face model, which saves memory and start-up time. */
+export async function createVision(urls: AssetUrls, options: { face?: boolean } = {}) {
   const fileset = await FilesetResolver.forVisionTasks(urls.wasmUrl)
-  const face = await FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: urls.faceModelUrl, delegate: 'CPU' },
-    runningMode: 'VIDEO',
-    numFaces: 1,
-    outputFaceBlendshapes: false,
-    outputFacialTransformationMatrixes: false,
-  })
+  const face =
+    options.face === false
+      ? null
+      : await FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: urls.faceModelUrl, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numFaces: 1,
+          outputFaceBlendshapes: false,
+          outputFacialTransformationMatrixes: false,
+        })
   let hands: HandLandmarker
+  let delegate: 'GPU' | 'CPU' = 'GPU'
   try {
     hands = await makeHands(fileset, urls.handModelUrl, 'GPU')
   } catch {
+    delegate = 'CPU'
     hands = await makeHands(fileset, urls.handModelUrl, 'CPU')
   }
 
@@ -69,6 +75,8 @@ export async function createVision(urls: AssetUrls) {
   let lastHand = 0
 
   return {
+    /** Where the hand model runs: the graphics card, or the processor as a fallback. */
+    delegate,
     /**
      * Landmarks stay in the video frame's own 0–1 space (not mirrored).
      * Mirror the video + overlay together in CSS so dots stay glued to fingers.
@@ -82,7 +90,7 @@ export async function createVision(urls: AssetUrls) {
       lastHand = handTime
 
       // Run on the live video element so landmarks match the displayed frame.
-      const facePoints = wantFace ? face.detectForVideo(video, faceTime).faceLandmarks[0] : undefined
+      const facePoints = wantFace && face ? face.detectForVideo(video, faceTime).faceLandmarks[0] : undefined
       const handResult = hands.detectForVideo(video, handTime)
       const imageHands = handResult.landmarks ?? []
       const worldHands = handResult.worldLandmarks ?? []
@@ -106,7 +114,7 @@ export async function createVision(urls: AssetUrls) {
       }
     },
     close(): void {
-      face.close()
+      face?.close()
       hands.close()
     },
   }

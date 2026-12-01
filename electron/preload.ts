@@ -11,6 +11,7 @@ import type {
   OpenedWindow,
   PointerAction,
 } from '../src/types'
+import type { NovaAnswer, NovaContext } from './nova'
 
 const api = {
   assets: (): Promise<AssetUrls> => ipcRenderer.invoke('assets'),
@@ -31,6 +32,7 @@ const api = {
   key: (stroke: KeyStroke): Promise<void> => ipcRenderer.invoke('key', stroke),
   desktopPointer: (action: DesktopPointer): Promise<void> => ipcRenderer.invoke('desktop-pointer', action),
   quit: (): Promise<void> => ipcRenderer.invoke('quit'),
+  askNova: (text: string, context: NovaContext): Promise<NovaAnswer> => ipcRenderer.invoke('nova-ask', { text, context }),
   log: (message: string): void => {
     ipcRenderer.send('log', message)
   },

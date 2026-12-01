@@ -10,6 +10,7 @@ import type {
   OpenedWindow,
   PointerAction,
 } from './types'
+import type { NovaAnswer, NovaContext } from '../electron/nova'
 
 declare global {
   interface Window {
@@ -33,6 +34,8 @@ declare global {
       key(stroke: KeyStroke): Promise<void>
       desktopPointer(action: DesktopPointer): Promise<void>
       quit(): Promise<void>
+      /** Ask Nova something. She answers in text, with her voice as mp3 when it works. */
+      askNova(text: string, context: NovaContext): Promise<NovaAnswer>
       log(message: string): void
       onLyra(callback: (message: EarMessage) => void): () => void
     }

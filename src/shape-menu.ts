@@ -27,7 +27,7 @@ export function createShapeMenu(host: HTMLElement): ShapeMenu {
     <div class="cast-scroll-up" data-scroll="up">▲</div>
     <div class="cast-grid"></div>
     <div class="cast-scroll-down" data-scroll="down">▼</div>
-    <div class="cast-hint">Fist = move · two fists = scale + turn</div>
+    <div class="cast-hint">Fist = move · two fists = scale, or pull a model apart · say "Nova, …"</div>
   `
   host.appendChild(root)
 
@@ -59,7 +59,7 @@ export function createShapeMenu(host: HTMLElement): ShapeMenu {
     const swatch = `#${shape.color.toString(16).padStart(6, '0')}`
     card.innerHTML = `
       <div class="shape-swatch" style="--swatch:${swatch}"></div>
-      <span>${shape.name}</span>
+      <span>${shape.name}${shape.parts ? ' <em>· parts</em>' : ''}</span>
     `
     gridEl.appendChild(card)
   }

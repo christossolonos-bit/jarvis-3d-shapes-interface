@@ -1,12 +1,14 @@
+import { palmSpan } from './depth'
 import { grabPoint, isGrabbing } from './fingers'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
-import { createPropLayer } from './prop-layer'
+import { createPropLayer, MAX_SHAPES } from './prop-layer'
 import { createShapeMenu, type ShapeMenuHit } from './shape-menu'
-import type { ShapeKind } from './shapes'
+import { shapeKind, type ShapeKind } from './shapes'
 import type { Point } from './types'
 import { createVision } from './vision'
+import { parseCommand, splitReply, stripWake, type WorkshopAction } from './voice-commands'
 
 const camera = document.querySelector('#camera') as HTMLVideoElement
 const pins = document.querySelector('#pins') as HTMLCanvasElement
@@ -14,13 +16,16 @@ const world = document.querySelector('#world') as HTMLCanvasElement
 const hint = document.querySelector('#hint') as HTMLDivElement
 const stats = document.querySelector('#stats') as HTMLDivElement
 const cursor = document.querySelector('#cursor') as HTMLDivElement
+const caption = document.querySelector('#nova') as HTMLDivElement
 const pinsCtx = pins.getContext('2d')
 const props = createPropLayer(world)
 const menu = createShapeMenu(document.body)
 
+const GESTURES = 'Fist moves · push/pull for depth · fling throws · swipe spins · two fists scale or pull apart.'
+
 let status = 'Starting camera'
 let vision: Awaited<ReturnType<typeof createVision>> | null = null
-let propLabel = 'Icosahedron'
+let propLabel = 'Reactor'
 const wasGrabbing = new Map<string, boolean>()
 const aimSmoother = createAimSmoother()
 let primaryKey: string | null = null
@@ -30,6 +35,28 @@ let armedMenu: ShapeMenuHit | null = null
 let wasAnyGrab = false
 /** Shape was held over the trash — delete when the fist opens. */
 let wasOverTrash = false
+/** Only run hand tracking when the camera has a new picture. */
+let lastVideoTime = -1
+const fps = { track: 0, draw: 0, cam: 0, trackCount: 0, drawCount: 0, camCount: 0, since: performance.now(), detectMs: 0, detectSum: 0 }
+/** Set by the camera each time it delivers a new picture. */
+let freshFrame = false
+
+/** Count real camera pictures, and mark when a new one is ready to track. */
+function watchCameraFrames(): void {
+  const video = camera as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }
+  if (!video.requestVideoFrameCallback) return
+  const onFrame = (): void => {
+    fps.camCount += 1
+    freshFrame = true
+    video.requestVideoFrameCallback?.(onFrame)
+  }
+  video.requestVideoFrameCallback(onFrame)
+}
+let lastStats: string[] = []
+let voiceLine = 'Voice: starting'
+let novaBusy = false
+let novaAudio: HTMLAudioElement | null = null
+let captionTimer = 0
 
 function showHint(text?: string): void {
   const next = text ?? status
@@ -37,8 +64,31 @@ function showHint(text?: string): void {
 }
 
 function showStats(lines: string[]): void {
-  const text = lines.join('\n')
+  lastStats = lines
+  const text = [...lines, voiceLine, `Camera ${fps.cam} fps · tracking ${fps.track} fps (${vision?.delegate ?? '…'} ${fps.detectMs} ms) · drawing ${fps.draw}`].join('\n')
   if (stats.textContent !== text) stats.textContent = text
+}
+
+function countFps(now: number): void {
+  if (now - fps.since < 1000) return
+  const seconds = (now - fps.since) / 1000
+  fps.detectMs = fps.trackCount ? Math.round(fps.detectSum / fps.trackCount) : 0
+  fps.detectSum = 0
+  fps.track = Math.round(fps.trackCount / seconds)
+  fps.cam = Math.round(fps.camCount / seconds)
+  fps.camCount = 0
+  fps.draw = Math.round(fps.drawCount / seconds)
+  fps.trackCount = 0
+  fps.drawCount = 0
+  fps.since = now
+  showStats(lastStats)
+}
+
+function showCaption(text: string, ms = 9000): void {
+  caption.textContent = text
+  caption.classList.toggle('on', Boolean(text))
+  window.clearTimeout(captionTimer)
+  if (text) captionTimer = window.setTimeout(() => caption.classList.remove('on'), ms)
 }
 
 function sizePins(): void {
@@ -52,9 +102,9 @@ function sizePins(): void {
     pins.height = ph
     pins.style.width = `${w}px`
     pins.style.height = `${h}px`
+    props.resize(w, h)
   }
   pinsCtx?.setTransform(dpr, 0, 0, dpr, 0, 0)
-  props.resize(w, h)
 }
 
 function tipScreen(point: Point, videoW: number, videoH: number, viewW: number, viewH: number): Point {
@@ -70,7 +120,8 @@ async function openCamera(video: MediaTrackConstraints | true): Promise<MediaStr
 
 async function startCamera(): Promise<void> {
   const attempts: Array<MediaTrackConstraints | true> = [
-    { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    // Small frames: the hand model shrinks every frame anyway, so a big picture only costs time.
+    { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
     { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
     { facingMode: 'user' },
     true,
@@ -82,7 +133,9 @@ async function startCamera(): Promise<void> {
       camera.srcObject = stream
       await camera.play()
       const track = stream.getVideoTracks()[0]
-      window.jarvis.log(`camera: ${track?.label || 'default'} ${JSON.stringify(track?.getSettings() ?? {})}`)
+      const settings = track?.getSettings() ?? {}
+      window.jarvis.log(`camera: ${track?.label || 'default'} ${settings.width}x${settings.height} @ ${settings.frameRate}`)
+      if (track) window.setTimeout(() => void speedUpCamera(track), 2500)
       return
     } catch (error) {
       last = error
@@ -99,12 +152,43 @@ async function startCamera(): Promise<void> {
   throw new Error(message || 'Could not open the camera.')
 }
 
+/**
+ * In a dim room a webcam's auto-exposure keeps the shutter open longer and drops to a few frames a second,
+ * which makes hand tracking feel laggy. If that happens, fix the exposure short enough for 30 fps
+ * and brighten the picture to make up for it.
+ */
+async function speedUpCamera(track: MediaStreamTrack): Promise<void> {
+  if (fps.cam === 0 || fps.cam >= 20) return
+  const can = (track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
+    exposureMode?: string[]
+    exposureTime?: { min: number; max: number }
+    brightness?: { min: number; max: number }
+  }
+  if (!can.exposureMode?.includes('manual') || !can.exposureTime) {
+    window.jarvis.log(`camera slow (${fps.cam} fps) and has no manual exposure`)
+    return
+  }
+  // exposureTime is in 100-microsecond steps: 312.5 is 1/32 of a second.
+  const exposureTime = Math.max(can.exposureTime.min, Math.min(can.exposureTime.max, 312.5))
+  const advanced: Record<string, unknown> = { exposureMode: 'manual', exposureTime }
+  if (can.brightness) advanced.brightness = Math.round(can.brightness.max * 0.45)
+  const before = fps.cam
+  try {
+    await track.applyConstraints({ advanced: [advanced as MediaTrackConstraintSet] })
+    window.jarvis.log(`camera was ${before} fps; set exposure ${exposureTime} and brightness ${advanced.brightness ?? 'unchanged'}`)
+  } catch (error) {
+    window.jarvis.log(`camera exposure: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 function castShape(kind: ShapeKind): void {
   const loaded = props.castShape(kind)
   propLabel = loaded.name
   status = loaded.replaced
-    ? `${loaded.name} cast (replaced ${loaded.replaced}). Cap ${props.count()}/6.`
-    : `${loaded.name} ready — fist move · two fists scale + turn · trash to delete.`
+    ? `${loaded.name} cast (replaced ${loaded.replaced}). ${props.count()}/${MAX_SHAPES} shapes.`
+    : kind.parts
+      ? `${loaded.name} ready — spread two fists to pull it apart, then grab a piece.`
+      : `${loaded.name} ready — ${GESTURES}`
   showHint()
   window.jarvis.log(`shape cast: ${kind.id}`)
 }
@@ -113,16 +197,128 @@ function confirmMenu(hit: ShapeMenuHit): void {
   if (hit.kind === 'card' && hit.shape) castShape(hit.shape)
 }
 
+/** Do one workshop action, from a voice command or from Nova. Returns what happened, for the hint. */
+function runAction(action: WorkshopAction): string {
+  const none = 'Nothing is in focus.'
+  switch (action.kind) {
+    case 'cast': {
+      const kind = shapeKind(action.shapeId)
+      if (!kind) return `I don't know a ${action.shapeId}.`
+      castShape(kind)
+      return status
+    }
+    case 'apart': {
+      const name = props.pullApart(true)
+      return name ? `${name} pulled apart — make a fist on a piece to take it out.` : props.activeLabel() ? `${props.activeLabel()} has no parts.` : none
+    }
+    case 'together': {
+      const name = props.pullApart(false)
+      return name ? `${name} back together.` : none
+    }
+    case 'spin':
+      return props.spinActive() ? `${props.activeLabel()} spinning.` : none
+    case 'stop':
+      return props.stopActive() ? `${props.activeLabel()} stopped.` : none
+    case 'bigger':
+      return props.scaleActive(1.3) ? `${props.activeLabel()} bigger.` : none
+    case 'smaller':
+      return props.scaleActive(1 / 1.3) ? `${props.activeLabel()} smaller.` : none
+    case 'closer':
+      return props.pushActive(-0.5) ? `${props.activeLabel()} closer.` : none
+    case 'further':
+      return props.pushActive(0.6) ? `${props.activeLabel()} further away.` : none
+    case 'delete': {
+      const name = props.removeActive()
+      return name ? `${name} deleted.` : none
+    }
+    case 'throw': {
+      const name = props.throwActiveAway()
+      return name ? `${name} thrown away.` : none
+    }
+    case 'clear':
+      props.clear()
+      return 'Table cleared.'
+  }
+}
+
+function playNova(base64: string): void {
+  novaAudio?.pause()
+  novaAudio = new Audio(`data:audio/mpeg;base64,${base64}`)
+  void novaAudio.play().catch((error) => window.jarvis.log(`nova audio: ${error instanceof Error ? error.message : String(error)}`))
+}
+
+async function askNova(text: string): Promise<void> {
+  if (novaBusy) {
+    showCaption('Nova: one moment, still thinking about the last one.', 3000)
+    return
+  }
+  novaBusy = true
+  voiceLine = 'Voice: Nova is thinking…'
+  showCaption(`You: ${text}`, 60000)
+  try {
+    const answer = await window.jarvis.askNova(text, { active: props.activeLabel(), onStage: props.names() })
+    const { say, action } = splitReply(answer.reply)
+    if (action) {
+      status = runAction(action)
+      showHint()
+    }
+    showCaption(`Nova: ${say}`)
+    if (answer.audio) playNova(answer.audio)
+    else if (answer.voiceError) window.jarvis.log(`nova voice: ${answer.voiceError}`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showCaption(`Nova couldn't answer: ${message.replace(/^Error invoking remote method '[^']+': /, '')}`, 8000)
+    window.jarvis.log(`nova: ${message}`)
+  } finally {
+    novaBusy = false
+    voiceLine = 'Voice: ready — "Nova, …" or "Jarvis, …"'
+  }
+}
+
+/** Something was said to the assistant: a quick command runs at once, anything else goes to Nova. */
+function heard(text: string): void {
+  const { addressed, rest } = stripWake(text)
+  if (!addressed || !rest) return
+  const action = parseCommand(rest)
+  window.jarvis.log(`heard: ${text}${action ? ` → ${action.kind}` : ' → Nova'}`)
+  if (action) {
+    status = runAction(action)
+    showHint()
+    showCaption(`You: ${rest}`, 2500)
+    return
+  }
+  void askNova(rest)
+}
+
+window.jarvis.onLyra((message) => {
+  if (message.kind === 'ready') voiceLine = 'Voice: ready — "Nova, …" or "Jarvis, …"'
+  else if (message.kind === 'error') voiceLine = `Voice off: ${message.text.slice(0, 60)}`
+  else if (message.kind === 'heard') heard(message.text)
+  showStats(lastStats)
+})
+
+// Test hook: act as if a sentence was heard.
+;(window as unknown as { jarvisHear: (text: string) => void }).jarvisHear = heard
+
 function tick(): void {
   requestAnimationFrame(tick)
   sizePins()
   props.render()
+  const tickNow = performance.now()
+  fps.drawCount += 1
+  countFps(tickNow)
   if (!vision || !pinsCtx || camera.readyState < 2) return
+  if (fps.cam > 0 ? !freshFrame : camera.currentTime === lastVideoTime) return
+  freshFrame = false
+  lastVideoTime = camera.currentTime
+  fps.trackCount += 1
   try {
-    const now = performance.now()
+    const now = tickNow
     const frame = vision.detect(camera, now, false)
+    fps.detectSum += performance.now() - now
     const viewW = window.innerWidth
     const viewH = window.innerHeight
+    const videoAspect = camera.videoWidth / Math.max(camera.videoHeight, 1)
     drawHandPins(pinsCtx, frame.hands, viewW, viewH, camera.videoWidth, camera.videoHeight)
 
     const keys = handKeys(frame.hands.map((hand) => hand.label))
@@ -136,7 +332,7 @@ function tick(): void {
       const tip = tipScreen(aim, camera.videoWidth, camera.videoHeight, viewW, viewH)
       const edgeDown = grabbing && !prev
       wasGrabbing.set(key, grabbing)
-      return { key, grabbing, tip, edgeDown }
+      return { key, grabbing, tip, edgeDown, span: palmSpan(hand.image, videoAspect) }
     })
     for (const key of [...wasGrabbing.keys()]) {
       if (!liveKeys.has(key)) wasGrabbing.delete(key)
@@ -162,8 +358,8 @@ function tick(): void {
 
     let menuLine =
       grabCount >= 2
-        ? 'Two fists: spread to scale · twist to turn'
-        : 'Fist-grab to move · drop on trash to delete'
+        ? 'Two fists: spread to scale or pull apart · twist to turn'
+        : 'Fist-grab to move · fling to throw away · swipe to spin'
     let overMenu = false
 
     if (primary && !primary.grabbing) {
@@ -201,12 +397,23 @@ function tick(): void {
       // Primary first, so a one-fist drag always follows the same hand as the cursor.
       hands: [...handPtrs]
         .sort((p, q) => Number(q.key === primaryKey) - Number(p.key === primaryKey))
-        .map((h) => ({ x: h.tip.x, y: h.tip.y, grabbing: h.grabbing })),
+        .map((h) => ({ key: h.key, x: h.tip.x, y: h.tip.y, grabbing: h.grabbing, span: h.span })),
       viewW,
       viewH,
       menuBlocks: overMenu && grabCount < 2,
     })
     if (drag.label) propLabel = drag.label
+    if (drag.thrown) {
+      propLabel = drag.label
+      status = `${drag.thrown} thrown away.`
+      showHint()
+      window.jarvis.log(`thrown: ${drag.thrown}`)
+    }
+    if (drag.pulledOut) {
+      status = `${drag.pulledOut} pulled out — move it, fling it, or drop it on the trash.`
+      showHint()
+      window.jarvis.log(`pulled out: ${drag.pulledOut}`)
+    }
 
     // Trash: highlight while holding a shape over it; delete when the fist opens.
     const aimForTrash = primary?.tip ?? null
@@ -220,7 +427,8 @@ function tick(): void {
     menu.setTrashHot(trashHot)
 
     if (wasAnyGrab && !anyGrab) {
-      if (wasOverTrash || hoveringTrash) {
+      // A thrown shape is already gone; do not also trash the next one.
+      if (!drag.thrown && (wasOverTrash || hoveringTrash)) {
         const removed = props.removeActive()
         if (removed) {
           propLabel = ''
@@ -235,7 +443,15 @@ function tick(): void {
 
     wasAnyGrab = anyGrab
 
-    const grip = drag.dual ? 'two-hand scale + turn' : drag.held ? (trashHot ? 'drop on trash…' : 'moving') : ''
+    const grip = drag.dual
+      ? drag.apart !== undefined
+        ? `pulling apart ${Math.round(drag.apart * 100)}%`
+        : 'two-hand scale + turn'
+      : drag.held
+        ? trashHot
+          ? 'drop on trash…'
+          : `moving · depth ${drag.depth?.toFixed(1) ?? '?'}`
+        : ''
     const gesture =
       grabCount >= 2 ? 'two fists' : anyGrab ? 'fist grab' : frame.hands.length ? 'open / point' : 'no hand'
 
@@ -243,13 +459,12 @@ function tick(): void {
       [
         menuLine,
         propLabel ? `Active: ${propLabel}${grip ? ` · ${grip}` : ''}` : 'Active: none',
-        `Shapes ${props.count()}/6 · ${gesture}`,
+        `Shapes ${props.count()}/${MAX_SHAPES} · ${gesture}`,
       ].filter(Boolean),
     )
   } catch (error) {
     // Skip the bad frame, but say why — at most once every 5 s per message.
-    const message = error instanceof Error ? `${error.message}
-${error.stack ?? ''}` : String(error)
+    const message = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error)
     const now = performance.now()
     if (now - (errorLogged.get(message) ?? -Infinity) > 5000) {
       errorLogged.set(message, now)
@@ -270,14 +485,16 @@ requestAnimationFrame(tick)
 async function main(): Promise<void> {
   try {
     sizePins()
+    props.resize(window.innerWidth, window.innerHeight)
     showHint('Starting camera')
     await startCamera()
+    watchCameraFrames()
     status = 'Loading hand tracking'
     showHint()
-    vision = await createVision(await window.jarvis.assets())
-    status = 'Fist moves · two fists scale + turn · drag onto trash to delete.'
+    vision = await createVision(await window.jarvis.assets(), { face: false })
+    status = GESTURES
     showHint()
-    window.jarvis.log('hands-only + trash ready')
+    window.jarvis.log('workshop ready')
   } catch (error) {
     status = error instanceof Error ? error.message : String(error)
     showHint()
