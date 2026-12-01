@@ -22,6 +22,7 @@ import { createPinchTracker } from './pinch'
 import { depthFromHand, handToWorld, isPinching, palmBasis } from './hand-space'
 import { siteFor, youtubeMusicSearchUrl, youtubeSearchUrl } from './sites'
 import { layoutBeside } from './beside'
+import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { closedFingers, edgeAt, fingerExtended, grabPoint, isGrabbing } from './fingers'
 import { coverRect, reachPoint, tipToNdc } from './hub-math'
 import { cardUvToWindowPixel, pointToCardUv } from './input-map'
@@ -521,5 +522,34 @@ const viewCenter = tipToNdc({ x: 0.5, y: 0.5 }, cover, 1920, 1080)
 assert(Math.abs(viewCenter.x) < 0.001 && Math.abs(viewCenter.y) < 0.001, 'center of the camera is the center of the view')
 const corner = tipToNdc({ x: 0, y: 0 }, cover, 1920, 1080)
 assert(corner.x < -0.99 && corner.y > 0.99, 'top left of the camera reaches the top left of the view')
+
+// Hand pointers: unique keys, a primary hand that does not flip, smoothing that calms jitter.
+const dupKeys = handKeys(['Right', 'Right'])
+assert(dupKeys[0] !== dupKeys[1], 'two hands with the same label get different keys')
+assert(handKeys(['', 'Left'])[0] === 'hand-0', 'unlabelled hand gets an index key')
+const twoHands = [
+  { key: 'Left', grabbing: false },
+  { key: 'Right', grabbing: true },
+]
+assert(pickPrimary(twoHands, null) === 'Right', 'a fresh primary prefers the grabbing hand')
+assert(pickPrimary(twoHands, 'Left') === 'Left', 'the primary stays while that hand is seen')
+assert(pickPrimary([{ key: 'Right', grabbing: false }], 'Left') === 'Right', 'primary moves when its hand leaves')
+assert(pickPrimary([], 'Left') === null, 'no hands means no primary')
+
+const smoother = createAimSmoother()
+let jitterOut = 0
+for (let frame = 0; frame < 60; frame += 1) {
+  const wobble = frame % 2 ? 0.004 : -0.004
+  const out = smoother.next('Right', { x: 0.5 + wobble, y: 0.5 }, false, frame * 33)
+  if (frame > 30) jitterOut = Math.max(jitterOut, Math.abs(out.x - 0.5))
+}
+assert(jitterOut < 0.003, 'a resting hand jitters less after smoothing')
+let fastOut = { x: 0, y: 0 }
+for (let frame = 0; frame < 10; frame += 1) {
+  fastOut = smoother.next('Left', { x: 0.1 + frame * 0.06, y: 0.5 }, false, frame * 33)
+}
+assert(0.64 - fastOut.x < 0.06, 'a fast sweep is followed closely')
+const snapped = smoother.next('Left', { x: 0.2, y: 0.2 }, true, 400)
+assert(snapped.x === 0.2 && snapped.y === 0.2, 'making a fist jumps straight to the grab point')
 
 console.log('self-check ok')

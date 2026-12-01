@@ -1,4 +1,5 @@
 import { grabPoint, isGrabbing } from './fingers'
+import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
 import { createPropLayer } from './prop-layer'
@@ -21,6 +22,10 @@ let status = 'Starting camera'
 let vision: Awaited<ReturnType<typeof createVision>> | null = null
 let propLabel = 'Icosahedron'
 const wasGrabbing = new Map<string, boolean>()
+const aimSmoother = createAimSmoother()
+let primaryKey: string | null = null
+/** Last time each frame error was logged, so a repeating error does not flood the log. */
+const errorLogged = new Map<string, number>()
 let armedMenu: ShapeMenuHit | null = null
 let wasAnyGrab = false
 /** Shape was held over the trash — delete when the fist opens. */
@@ -120,13 +125,14 @@ function tick(): void {
     const viewH = window.innerHeight
     drawHandPins(pinsCtx, frame.hands, viewW, viewH, camera.videoWidth, camera.videoHeight)
 
-    const liveKeys = new Set<string>()
+    const keys = handKeys(frame.hands.map((hand) => hand.label))
+    const liveKeys = new Set(keys)
     const handPtrs = frame.hands.map((hand, index) => {
-      const key = hand.label || `hand-${index}`
-      liveKeys.add(key)
+      const key = keys[index]
       const prev = wasGrabbing.get(key) ?? false
       const grabbing = isGrabbing(hand.image, prev)
-      const aim = grabbing ? grabPoint(hand.image) : hand.image[8]
+      const rawAim = grabbing ? grabPoint(hand.image) : hand.image[8]
+      const aim = aimSmoother.next(key, rawAim, grabbing, now)
       const tip = tipScreen(aim, camera.videoWidth, camera.videoHeight, viewW, viewH)
       const edgeDown = grabbing && !prev
       wasGrabbing.set(key, grabbing)
@@ -135,8 +141,10 @@ function tick(): void {
     for (const key of [...wasGrabbing.keys()]) {
       if (!liveKeys.has(key)) wasGrabbing.delete(key)
     }
+    aimSmoother.keep(liveKeys)
 
-    const primary = handPtrs[0]
+    primaryKey = pickPrimary(handPtrs, primaryKey)
+    const primary = handPtrs.find((h) => h.key === primaryKey)
     const grabCount = handPtrs.filter((h) => h.grabbing).length
     const anyGrab = grabCount > 0
 
@@ -190,7 +198,10 @@ function tick(): void {
     }
 
     const drag = props.update({
-      hands: handPtrs.map((h) => ({ x: h.tip.x, y: h.tip.y, grabbing: h.grabbing })),
+      // Primary first, so a one-fist drag always follows the same hand as the cursor.
+      hands: [...handPtrs]
+        .sort((p, q) => Number(q.key === primaryKey) - Number(p.key === primaryKey))
+        .map((h) => ({ x: h.tip.x, y: h.tip.y, grabbing: h.grabbing })),
       viewW,
       viewH,
       menuBlocks: overMenu && grabCount < 2,
@@ -235,8 +246,16 @@ function tick(): void {
         `Shapes ${props.count()}/6 · ${gesture}`,
       ].filter(Boolean),
     )
-  } catch {
-    /* skip bad frame */
+  } catch (error) {
+    // Skip the bad frame, but say why — at most once every 5 s per message.
+    const message = error instanceof Error ? `${error.message}
+${error.stack ?? ''}` : String(error)
+    const now = performance.now()
+    if (now - (errorLogged.get(message) ?? -Infinity) > 5000) {
+      errorLogged.set(message, now)
+      console.error(error)
+      window.jarvis.log(`frame error: ${message}`)
+    }
   }
 }
 
