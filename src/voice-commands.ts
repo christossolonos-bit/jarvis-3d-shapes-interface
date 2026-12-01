@@ -1,4 +1,5 @@
 import { SHAPE_KINDS, spokenNames } from './shapes'
+import type { DeckItem } from './types'
 
 /** Something the workshop can do, from a quick spoken command or from Nova's reply. */
 export type WorkshopAction =
@@ -14,6 +15,27 @@ export type WorkshopAction =
   | { kind: 'delete' }
   | { kind: 'throw' }
   | { kind: 'clear' }
+  | { kind: 'launch'; id: string }
+  | { kind: 'folder'; id: string }
+  | { kind: 'hide' }
+  | { kind: 'back' }
+
+/** Apps and projects on the command deck, which voice can open. Set once the deck is loaded. */
+let launchables: DeckItem[] = []
+
+export function setLaunchables(items: DeckItem[]): void {
+  launchables = items
+}
+
+/** Words that open an app or start a project: "open YouTube", "start Story Maker". */
+export const LAUNCH_WORDS = ['open up', 'open', 'start', 'launch', 'run', 'go to', 'bring up', 'pull up', 'show me', 'play', 'check']
+
+function launchableIn(words: string): string | null {
+  const names = launchables.flatMap((item) => [item.name, ...(item.also ?? [])].map((name) => ({ id: item.id, name: plain(name) })))
+  names.sort((a, b) => b.name.length - a.name.length)
+  const padded = ` ${words} `
+  return names.find((entry) => entry.name && padded.includes(` ${entry.name} `))?.id ?? null
+}
 
 /** Words that wake the assistant. */
 export const WAKE_WORDS = ['hey jarvis', 'jarvis', 'hey nova', 'nova']
@@ -34,6 +56,8 @@ export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
   { say: ['delete it', 'delete that', 'remove it', 'trash it'], action: { kind: 'delete' } },
   { say: ['throw it away', 'get rid of it', 'toss it'], action: { kind: 'throw' } },
   { say: ['clear', 'clear all', 'clear everything', 'clear the table'], action: { kind: 'clear' } },
+  { say: ['come back', 'show yourself', 'back to the workshop', 'show the workshop', 'open the workshop'], action: { kind: 'back' } },
+  { say: ['step aside', 'hide', 'go away', 'minimize', 'hide the workshop'], action: { kind: 'hide' } },
 ]
 
 /** Lead-ins for making a shape: "show me a reactor". */
@@ -105,6 +129,16 @@ export function parseCommand(rest: string, activeName: string | null = null): Wo
       return { kind: 'apart' }
     }
   }
+  // "Open the Story Maker folder" opens the folder, not the project.
+  if (words.endsWith(' folder')) {
+    const id = launchableIn(words.replace(/ folder$/, ''))
+    if (id) return { kind: 'folder', id }
+  }
+  for (const lead of LAUNCH_WORDS) {
+    if (!words.startsWith(`${lead} `)) continue
+    const id = launchableIn(words.slice(lead.length + 1))
+    if (id) return { kind: 'launch', id }
+  }
   for (const lead of CAST_WORDS) {
     if (!words.startsWith(`${lead} `)) continue
     const shapeId = shapeIn(words.slice(lead.length + 1))
@@ -127,6 +161,20 @@ export function commandSentences(): string[] {
       }
     }
   }
+  for (const item of launchables) {
+    for (const name of [item.name, ...(item.also ?? [])].map(plain)) {
+      if (!name) continue
+      for (const lead of LAUNCH_WORDS) {
+        out.add(`${lead} ${name}`)
+        out.add(`${lead} the ${name}`)
+        out.add(`${lead} my ${name}`)
+      }
+      if (item.group === 'project') {
+        out.add(`open the ${name} folder`)
+        out.add(`open ${name} folder`)
+      }
+    }
+  }
   return [...out]
 }
 
@@ -139,11 +187,15 @@ export function splitReply(reply: string): { say: string; action: WorkshopAction
   const say = reply.replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim()
   if (!match) return { say, action: null }
   const words = plain(match[1])
+  if (words.startsWith('open ')) {
+    const id = launchableIn(words.slice(5)) ?? launchables.find((item) => item.id === words.slice(5).replace(/ /g, '-'))?.id
+    return { say, action: id ? { kind: 'launch', id } : null }
+  }
   if (words.startsWith('cast ')) {
     const shapeId = shapeIn(words.slice(5)) ?? SHAPE_KINDS.find((kind) => kind.id === words.slice(5).replace(/ /g, '-'))?.id
     return { say, action: shapeId ? { kind: 'cast', shapeId } : null }
   }
-  const kinds: WorkshopAction['kind'][] = ['apart', 'together', 'spin', 'stop', 'bigger', 'smaller', 'closer', 'further', 'delete', 'throw', 'clear']
+  const kinds: WorkshopAction['kind'][] = ['apart', 'together', 'spin', 'stop', 'bigger', 'smaller', 'closer', 'further', 'delete', 'throw', 'clear', 'hide', 'back']
   const kind = kinds.find((name) => name === words)
   return { say, action: kind ? ({ kind } as WorkshopAction) : null }
 }
@@ -153,7 +205,7 @@ export function splitReply(reply: string): { say: string; action: WorkshopAction
  * so a chat or a question about the room never pulls a model apart by itself.
  */
 export function asksForAction(text: string): boolean {
-  return /\b(show|make|build|create|load|give|bring|get|open|apart|pieces|parts|inside|together|assemble|rebuild|spin|turn|rotate|stop|bigger|larger|smaller|shrink|closer|nearer|further|back|away|delete|remove|trash|throw|toss|clear|want|let me|can i|could you|can you|please)\b/.test(
+  return /\b(show|make|build|create|load|give|bring|get|open|apart|pieces|parts|inside|together|assemble|rebuild|spin|turn|rotate|launch|run|go to|play|watch|check|hide|stop|bigger|larger|smaller|shrink|closer|nearer|further|back|away|delete|remove|trash|throw|toss|clear|want|let me|can i|could you|can you|please)\b/.test(
     plain(text),
   )
 }

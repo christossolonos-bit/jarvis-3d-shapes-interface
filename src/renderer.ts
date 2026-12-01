@@ -4,11 +4,12 @@ import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
 import { createPropLayer, MAX_SHAPES } from './prop-layer'
+import { createDeckPanel } from './deck-panel'
 import { createShapeMenu, type ShapeMenuHit } from './shape-menu'
 import { shapeKind, type ShapeKind } from './shapes'
-import type { Point } from './types'
+import type { DeckItem, Point } from './types'
 import { createVision } from './vision'
-import { asksForAction, parseCommand, splitReply, stripWake, type WorkshopAction } from './voice-commands'
+import { asksForAction, parseCommand, setLaunchables, splitReply, stripWake, type WorkshopAction } from './voice-commands'
 
 const camera = document.querySelector('#camera') as HTMLVideoElement
 const pins = document.querySelector('#pins') as HTMLCanvasElement
@@ -20,6 +21,10 @@ const caption = document.querySelector('#nova') as HTMLDivElement
 const pinsCtx = pins.getContext('2d')
 const props = createPropLayer(world)
 const menu = createShapeMenu(document.body)
+const deck = createDeckPanel(document.body)
+let deckList: DeckItem[] = []
+/** The deck tile the hand points at; a fist opens it. */
+let armedDeck: DeckItem | null = null
 
 const GESTURES = 'Fist moves · push/pull for depth · fling throws · swipe spins · two fists scale or pull apart.'
 
@@ -266,7 +271,35 @@ function runAction(action: WorkshopAction): Outcome {
     case 'clear':
       props.clear()
       return done('Table cleared.', 'clear')
+    case 'launch':
+    case 'folder': {
+      const item = deckList.find((entry) => entry.id === action.id)
+      if (!item) return { text: 'That is not on the deck.', say: pick(CONFIRM.unknown) }
+      openDeckItem(item, action.kind === 'folder')
+      const verb = action.kind === 'folder' ? `Opening the ${item.name} folder` : item.group === 'project' && item.starts ? `Starting ${item.name}` : `Opening ${item.name}`
+      return { text: `${verb}…`, say: `${verb}.` }
+    }
+    case 'hide':
+      void window.jarvis.stepAside()
+      return { text: 'Stepping aside — say "Nova, come back" or press Ctrl+Alt+J.', say: 'Stepping aside.' }
+    case 'back':
+      void window.jarvis.comeBack()
+      return { text: 'Back.', say: "I'm back." }
   }
+}
+
+/** Open a deck app or project. Jarvis steps aside afterwards so it is not covering it. */
+function openDeckItem(item: DeckItem, folder = false): void {
+  deck.flash(item.id)
+  window.jarvis.log(`deck open: ${item.id}${folder ? ' (folder)' : ''}`)
+  const opening = folder ? window.jarvis.deckFolder(item.id) : window.jarvis.deckLaunch(item.id)
+  void opening
+    .then((result) => {
+      status = result.ok ? `${result.text} Say "Nova, come back" or press Ctrl+Alt+J to return.` : result.text
+      showHint()
+      if (!result.ok) showCaption(result.text, 5000)
+    })
+    .catch((error) => window.jarvis.log(`deck: ${String(error)}`))
 }
 
 function playNova(base64: string): void {
@@ -316,7 +349,7 @@ async function askNova(text: string): Promise<void> {
   voiceLine = image ? 'Voice: Nova is looking…' : 'Voice: Nova is thinking…'
   showCaption(`Heard: "${text}" — Nova is ${image ? 'looking' : 'thinking'}…`, 60000)
   try {
-    const answer = await window.jarvis.askNova(text, { active: props.activeLabel(), onStage: props.names() }, image)
+    const answer = await window.jarvis.askNova(text, { active: props.activeLabel(), onStage: props.names(), deck: deckList.map((item) => item.name) }, image)
     const { say, action } = splitReply(answer.reply)
     if (action && !asksForAction(text)) window.jarvis.log(`nova action ignored (not asked for): ${action.kind}`)
     else if (action) {
@@ -409,6 +442,12 @@ window.jarvis.onLyra((message) => {
   showStats(lastStats)
 })
 
+window.jarvis.onVisibility((shown) => {
+  if (!shown) return
+  status = 'Welcome back.'
+  showHint()
+})
+
 // Test hook: act as if a sentence was heard.
 ;(window as unknown as { jarvisHear: (text: string) => void }).jarvisHear = heard
 
@@ -476,6 +515,8 @@ function tick(): void {
       cursor.style.display = 'none'
       menu.setHover(null)
       armedMenu = null
+      deck.setHover(null)
+      armedDeck = null
     }
 
     let menuLine =
@@ -504,13 +545,39 @@ function tick(): void {
         menu.setHover(null)
         armedMenu = null
       }
+      // The command deck on the left.
+      deck.tickScroll(primary.tip.x, primary.tip.y, now)
+      const deckHit = hit ? null : deck.hitTest(primary.tip.x, primary.tip.y)
+      if (deckHit) overMenu = true
+      if (deckHit?.kind === 'item') {
+        deck.setHover(deckHit.item.id)
+        armedDeck = deckHit.item
+        const verb = deckHit.item.group === 'project' ? (deckHit.item.starts ? 'start' : 'open the folder') : 'open'
+        menuLine = `Ready: ${deckHit.item.name} — make a fist to ${verb}`
+      } else {
+        deck.setHover(null)
+        armedDeck = null
+        if (deckHit?.kind === 'scroll' && deckHit.scroll) menuLine = deckHit.scroll === 'up' ? 'Scroll up' : 'Scroll down'
+      }
     } else if (primary && primary.grabbing && grabCount < 2) {
-      overMenu = Boolean(armedMenu)
+      overMenu = Boolean(armedMenu || armedDeck)
     }
 
     const primaryHand = primary ? frame.hands[handPtrs.indexOf(primary)]?.image ?? null : null
     updatePalm(primary && !primary.grabbing ? primaryHand : null, primary?.tip ?? null, overMenu, now)
     if (listeningNow()) menuLine = 'Listening — speak to Nova (no name needed)'
+
+    if (primary?.edgeDown && armedDeck && grabCount < 2) {
+      const item = armedDeck
+      armedDeck = null
+      deck.setHover(null)
+      overMenu = false
+      const verb = item.group === 'project' && item.starts ? `Starting ${item.name}` : `Opening ${item.name}`
+      status = `${verb}…`
+      showHint()
+      speakLine(`${verb}.`)
+      openDeckItem(item)
+    }
 
     if (primary?.edgeDown && armedMenu && grabCount < 2) {
       confirmMenu(armedMenu)
@@ -616,6 +683,9 @@ async function main(): Promise<void> {
     sizePins()
     props.resize(window.innerWidth, window.innerHeight)
     // Put back what was on the table last time, or start with a reactor.
+    deckList = await window.jarvis.deckItems().catch(() => [])
+    deck.setItems(deckList)
+    setLaunchables(deckList)
     const saved = await window.jarvis.loadTable().catch(() => null)
     const restored = saved ? props.restore(saved) : 0
     if (!restored) props.castShape('reactor')

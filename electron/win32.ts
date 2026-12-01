@@ -235,6 +235,12 @@ export function restoreWindow(hwnd: string): void {
   if (IsIconic(handle) || IsZoomed(handle)) ShowWindow(handle, SW_RESTORE)
 }
 
+/** Bring back a minimized window, leaving a maximized one maximized. */
+export function unminimizeWindow(hwnd: string): void {
+  const handle = asHwnd(hwnd)
+  if (IsIconic(handle)) ShowWindow(handle, SW_RESTORE)
+}
+
 /** Move and size a window. The numbers are the outer rectangle in screen pixels. */
 export function placeWindow(hwnd: string, left: number, top: number, width: number, height: number): void {
   SetWindowPos(asHwnd(hwnd), 0, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE)

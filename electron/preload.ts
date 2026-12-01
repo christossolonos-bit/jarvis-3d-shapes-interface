@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppConfig,
+  DeckItem,
   AssetUrls,
   AvatarEntry,
   DesktopPointer,
@@ -37,6 +38,16 @@ const api = {
     ipcRenderer.invoke('nova-ask', { text, context, image }),
   listen: (on: boolean): void => {
     ipcRenderer.send('listen', on)
+  },
+  deckItems: (): Promise<DeckItem[]> => ipcRenderer.invoke('deck-items'),
+  deckLaunch: (id: string): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('deck-launch', id),
+  deckFolder: (id: string): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('deck-folder', id),
+  stepAside: (): Promise<void> => ipcRenderer.invoke('step-aside'),
+  comeBack: (): Promise<void> => ipcRenderer.invoke('come-back'),
+  onVisibility: (callback: (shown: boolean) => void): (() => void) => {
+    const listener = (_event: unknown, shown: boolean): void => callback(shown)
+    ipcRenderer.on('visibility', listener)
+    return () => ipcRenderer.removeListener('visibility', listener)
   },
   novaSay: (text: string): Promise<string | null> => ipcRenderer.invoke('nova-say', text),
   loadTable: (): Promise<TableFile | null> => ipcRenderer.invoke('load-table'),

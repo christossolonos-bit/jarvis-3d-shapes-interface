@@ -12,6 +12,8 @@ const VISION_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
 const MEMORY = 8
 
 export type NovaContext = {
+  /** Apps and projects that can be opened, by name. */
+  deck?: string[]
   /** The shape in focus, if any. */
   active: string | null
   /** Every shape on the table. */
@@ -44,7 +46,8 @@ function persona(): string {
     '',
     'Acting on the workshop:',
     `- When ${name} asks for something you can do, do it by ending your reply with exactly one tag: [[do: ACTION]]`,
-    '- ACTION is one of: cast SHAPE, apart, together, spin, stop, bigger, smaller, closer, further, delete, throw, clear.',
+    '- ACTION is one of: cast SHAPE, apart, together, spin, stop, bigger, smaller, closer, further, delete, throw, clear, open NAME, hide.',
+    '- "open NAME" opens an app or starts a project from the list in the message, using its name as written there. Opening something hides the workshop until you are called back.',
     `- SHAPE is one of: ${shapes}.`,
     '- "apart" pulls the focused model into its pieces and "together" rebuilds it. Only models with parts come apart.',
     '- Most replies have NO tag. Add one only when the latest message clearly asks you to change the holograms (show, make, pull apart, spin, move, delete...).',
@@ -67,7 +70,8 @@ const history: Array<{ role: 'user' | 'assistant'; content: string }> = []
 
 function describe(context: NovaContext): string {
   const stage = context.onStage.length ? context.onStage.join(', ') : 'nothing'
-  return `[Workshop now: in focus: ${context.active ?? 'nothing'}. On the table: ${stage}.]`
+  const deck = context.deck?.length ? ` Apps and projects you can open: ${context.deck.join(', ')}.` : ''
+  return `[Workshop now: in focus: ${context.active ?? 'nothing'}. On the table: ${stage}.${deck}]`
 }
 
 async function think(text: string, context: NovaContext, image?: string): Promise<string> {

@@ -16,7 +16,8 @@ import path from 'path'
 import { plain } from '../src/desktop'
 import { cardUvToWindowPixel } from '../src/input-map'
 import { SITES } from '../src/sites'
-import { commandSentences } from '../src/voice-commands'
+import { commandSentences, setLaunchables } from '../src/voice-commands'
+import { deckItems, launchItem, loadDeck, openFolder } from './deck'
 import { createHash } from 'crypto'
 import { askNova, speak, type NovaContext } from './nova'
 import type {
@@ -47,6 +48,7 @@ import {
   sendMouse,
   setTopmost,
   showCursor,
+  unminimizeWindow,
   windowAlive,
   windowRect,
   type WindowInfo,
@@ -864,6 +866,38 @@ app.whenReady().then(() => {
     handleDesktopPointer(message)
   })
   ipcMain.handle('quit', () => saveThenQuit())
+
+  // The command deck: apps and projects. Re-read on each request, so edits to deck.json show up.
+  ipcMain.handle('deck-items', () => deckItems(loadDeck(app.getAppPath())))
+  ipcMain.handle('deck-launch', async (_event, id: string) => {
+    const result = await launchItem(
+      loadDeck(app.getAppPath()),
+      String(id),
+      browserApp()?.exe ?? null,
+      path.join(app.getAppPath(), 'scripts'),
+    )
+    console.log(`[deck] ${id}: ${result.text}`)
+    if (result.hwnd) {
+      // The browser window with that tab comes to the front. Jarvis is the foreground app, so Windows allows it.
+      try {
+        unminimizeWindow(result.hwnd)
+        focusWindow(result.hwnd)
+      } catch (error) {
+        console.log(`[deck] could not bring the browser forward: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // Step aside so the app or project is not hidden behind the full-screen workshop.
+    if (result.ok) setTimeout(stepAside, 700)
+    return result
+  })
+  ipcMain.handle('deck-folder', async (_event, id: string) => {
+    const result = await openFolder(loadDeck(app.getAppPath()), String(id))
+    console.log(`[deck] folder ${id}: ${result.text}`)
+    if (result.ok) setTimeout(stepAside, 700)
+    return result
+  })
+  ipcMain.handle('step-aside', () => stepAside())
+  ipcMain.handle('come-back', () => comeBack())
   ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext; image?: string }) => {
     console.log(`[nova] asked: ${payload.text}${payload.image ? ' (with a camera picture)' : ''}`)
     const answer = await askNova(payload.text, payload.context, payload.image)
@@ -912,6 +946,8 @@ app.whenReady().then(() => {
 
   if (!inputSmoke) {
     globalShortcut.register('Escape', () => void saveThenQuit())
+    // Brings Jarvis back after it stepped aside for an app, or sends it aside.
+    globalShortcut.register('Control+Alt+J', () => (hidden ? comeBack() : stepAside()))
   }
 
   createWindow()
@@ -1042,6 +1078,31 @@ async function startLyraEar(): Promise<void> {
   })
 }
 
+/** Jarvis is out of the way while you use an app; the voice listener keeps running. */
+let hidden = false
+
+function stepAside(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || hidden || windowed) return
+  hidden = true
+  // Apps use Escape themselves (YouTube full screen), so it must not quit Jarvis meanwhile.
+  globalShortcut.unregister('Escape')
+  mainWindow.setAlwaysOnTop(false)
+  mainWindow.hide()
+  mainWindow.webContents.send('visibility', false)
+  console.log('[deck] stepped aside')
+}
+
+function comeBack(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || !hidden) return
+  hidden = false
+  coverScreen(mainWindow)
+  mainWindow.show()
+  mainWindow.focus()
+  if (!inputSmoke && !globalShortcut.isRegistered('Escape')) globalShortcut.register('Escape', () => void saveThenQuit())
+  mainWindow.webContents.send('visibility', true)
+  console.log('[deck] back')
+}
+
 /** Let the page save the table, then quit. Never waits more than a second. */
 let quitStarted = false
 async function saveThenQuit(): Promise<void> {
@@ -1074,6 +1135,8 @@ function setListening(on: boolean): void {
 async function startNovaEar(): Promise<void> {
   const script = path.join(app.getAppPath(), 'scripts', 'nova-ear.ps1')
   const sentencesFile = path.join(os.tmpdir(), 'jarvis-nova-sentences.txt')
+  // The listener must know the deck's names to hear "open YouTube" reliably.
+  setLaunchables(deckItems(loadDeck(app.getAppPath())))
   fs.writeFileSync(sentencesFile, commandSentences().join('\n'), 'utf8')
   if (quitting) return
   const child = spawn(

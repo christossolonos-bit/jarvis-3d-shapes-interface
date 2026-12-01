@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  DeckItem,
   AssetUrls,
   AvatarEntry,
   DesktopPointer,
@@ -40,6 +41,14 @@ declare global {
       /** A short line in Nova's voice as mp3 base64, made once and cached. Null when there is no voice. */
       /** Tell the speech listener the open-palm gesture is held, so no wake word is needed. */
       listen(on: boolean): void
+      /** The command deck's apps and projects. */
+      deckItems(): Promise<DeckItem[]>
+      /** Open an app or start a project; Jarvis then steps aside. */
+      deckLaunch(id: string): Promise<{ ok: boolean; text: string }>
+      deckFolder(id: string): Promise<{ ok: boolean; text: string }>
+      stepAside(): Promise<void>
+      comeBack(): Promise<void>
+      onVisibility(callback: (shown: boolean) => void): () => void
       novaSay(text: string): Promise<string | null>
       loadTable(): Promise<TableFile | null>
       saveTable(table: TableFile): Promise<void>

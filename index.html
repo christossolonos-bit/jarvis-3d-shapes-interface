@@ -237,6 +237,145 @@
         from { background-position: 0 -220px, 0 0; }
         to { background-position: 0 100vh, 0 0; }
       }
+      /* The command deck: everyday apps and projects, on the left. */
+      #deck {
+        position: fixed;
+        top: 56px;
+        left: 16px;
+        bottom: 138px;
+        width: min(270px, 30vw);
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 12px;
+        border: 1px solid rgba(90, 190, 230, 0.45);
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(4, 16, 26, 0.9), rgba(2, 10, 18, 0.86));
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 0 30px rgba(80, 200, 255, 0.05);
+        pointer-events: none;
+        color: #d8f2ff;
+        font: 13px Segoe UI, sans-serif;
+      }
+      #deck.empty {
+        display: none;
+      }
+      .deck-title,
+      .deck-sub {
+        flex-shrink: 0;
+        font: 700 13px Segoe UI, sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #9fdfff;
+      }
+      .deck-title {
+        font-size: 15px;
+      }
+      .deck-apps {
+        flex-shrink: 0;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 7px;
+      }
+      .deck-projects {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        scrollbar-width: none;
+      }
+      .deck-projects::-webkit-scrollbar {
+        display: none;
+      }
+      .deck-scroll-up,
+      .deck-scroll-down {
+        flex-shrink: 0;
+        text-align: center;
+        padding: 2px;
+        border-radius: 8px;
+        border: 1px solid rgba(80, 160, 200, 0.3);
+        color: #8ec8e4;
+        background: rgba(10, 30, 42, 0.7);
+        font-size: 11px;
+      }
+      .deck-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 8px;
+        border: 1px solid rgba(80, 160, 200, 0.28);
+        border-radius: 10px;
+        background: rgba(8, 24, 34, 0.85);
+        transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+      }
+      .deck-app {
+        flex-direction: column;
+        gap: 5px;
+        padding: 8px 4px 6px;
+        text-align: center;
+      }
+      .deck-glyph {
+        flex-shrink: 0;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font: 700 13px Segoe UI, sans-serif;
+        color: #fff;
+        background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.35), transparent 55%), var(--glow);
+        box-shadow: 0 0 14px var(--glow), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+      }
+      .deck-project .deck-glyph {
+        width: 28px;
+        height: 28px;
+        font-size: 11px;
+      }
+      .deck-text {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .deck-name {
+        font: 600 12px/1.2 Segoe UI, sans-serif;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .deck-app .deck-name {
+        font-size: 11px;
+      }
+      .deck-about {
+        font: 10.5px/1.25 Segoe UI, sans-serif;
+        color: rgba(180, 220, 240, 0.7);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .deck-note {
+        margin-left: auto;
+        flex-shrink: 0;
+        font: 700 9px Segoe UI, sans-serif;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #ffd27a;
+      }
+      .deck-item.hover {
+        border-color: #ffd27a;
+        box-shadow: 0 0 0 1px rgba(255, 210, 122, 0.55), 0 0 18px rgba(80, 180, 255, 0.25);
+        transform: translateX(2px) scale(1.02);
+      }
+      .deck-item.flash {
+        animation: deck-flash 0.7s ease-out;
+      }
+      @keyframes deck-flash {
+        0% { box-shadow: 0 0 0 2px #fff, 0 0 40px #7ad7ff; background: rgba(60, 140, 190, 0.9); }
+        100% { box-shadow: none; }
+      }
       /* What Nova says, and what you said to her. */
       #nova {
         position: fixed;

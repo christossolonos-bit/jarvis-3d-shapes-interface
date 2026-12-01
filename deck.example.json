@@ -1,0 +1,53 @@
+{
+  "browser": "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+  "apps": [
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "url": "https://www.youtube.com",
+      "color": "#ff5a4f"
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "url": "https://mail.google.com",
+      "color": "#ffb74d",
+      "also": [
+        "email",
+        "my email",
+        "mail"
+      ]
+    },
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "url": "https://www.facebook.com",
+      "color": "#5b8cff"
+    },
+    {
+      "id": "netflix",
+      "name": "Netflix",
+      "url": "https://www.netflix.com",
+      "color": "#ff3b4a"
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "color": "#4be08a",
+      "also": [
+        "whats app",
+        "messages"
+      ],
+      "appId": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
+    }
+  ],
+  "projects": [
+    {
+      "id": "jarvis",
+      "name": "Jarvis",
+      "folder": "D:\\Jarvis hand interface",
+      "about": "This holographic workshop. Copy this file to deck.json and list your own projects.",
+      "color": "#7ad7ff"
+    }
+  ]
+}

@@ -24,7 +24,7 @@ import { siteFor, youtubeMusicSearchUrl, youtubeSearchUrl } from './sites'
 import { layoutBeside } from './beside'
 import { depthFromSpan, MAX_DEPTH, MIN_DEPTH } from './depth'
 import { partsOf, SHAPE_KINDS } from './shapes'
-import { asksForAction, commandSentences, parseCommand, splitReply, stripWake } from './voice-commands'
+import { asksForAction, commandSentences, parseCommand, setLaunchables, splitReply, stripWake } from './voice-commands'
 import { dampSpin, isThrow, releaseVelocity, swipeSpin, trimTrail } from './fling'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { closedFingers, edgeAt, fingerExtended, grabPoint, isGrabbing } from './fingers'
@@ -636,5 +636,29 @@ assert(!asksForAction('what do you see in the room'), 'a question about the room
 assert(!asksForAction('how are you today'), 'small talk asks for no action')
 assert(asksForAction('i want to see what is inside the reactor'), 'wanting to see inside asks for an action')
 assert(asksForAction('could you open the drone'), 'a polite request asks for an action')
+
+// Command deck: open apps and projects by voice, and bring Jarvis back.
+setLaunchables([
+  { id: 'youtube', name: 'YouTube', group: 'app' },
+  { id: 'whatsapp', name: 'WhatsApp', group: 'app', also: ['whats app'] },
+  { id: 'story-maker', name: 'Story Maker', group: 'project', starts: true },
+])
+const yt = parseCommand('open youtube')
+assert(yt?.kind === 'launch' && yt.id === 'youtube', 'open youtube opens YouTube')
+const sm = parseCommand('start story maker')
+assert(sm?.kind === 'launch' && sm.id === 'story-maker', 'start story maker starts it')
+const smFolder = parseCommand('open the story maker folder')
+assert(smFolder?.kind === 'folder' && smFolder.id === 'story-maker', 'the folder can be opened on its own')
+const wa = parseCommand('open whats app')
+assert(wa?.kind === 'launch' && wa.id === 'whatsapp', 'other names for an app work')
+const stillShape = parseCommand('show me the engine')
+assert(stillShape?.kind === 'cast', 'shapes still work next to the deck')
+assert(parseCommand('come back')?.kind === 'back', 'come back brings Jarvis back')
+assert(parseCommand('step aside')?.kind === 'hide', 'step aside hides Jarvis')
+const novaOpen = splitReply('Opening it for you. [[do: open WhatsApp]]')
+assert(novaOpen.action?.kind === 'launch' && novaOpen.action.id === 'whatsapp', 'Nova can open an app')
+assert(commandSentences().includes('open youtube'), 'the listener knows "open youtube"')
+assert(asksForAction('could you start story maker'), 'starting a project asks for an action')
+setLaunchables([])
 
 console.log('self-check ok')
