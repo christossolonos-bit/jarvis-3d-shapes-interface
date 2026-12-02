@@ -36,9 +36,6 @@ const api = {
   quit: (): Promise<void> => ipcRenderer.invoke('quit'),
   askNova: (text: string, context: NovaContext, image?: string): Promise<NovaAnswer> =>
     ipcRenderer.invoke('nova-ask', { text, context, image }),
-  listen: (on: boolean): void => {
-    ipcRenderer.send('listen', on)
-  },
   deckItems: (): Promise<DeckItem[]> => ipcRenderer.invoke('deck-items'),
   deckLaunch: (id: string): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('deck-launch', id),
   deckFolder: (id: string): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('deck-folder', id),

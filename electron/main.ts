@@ -952,8 +952,6 @@ app.whenReady().then(() => {
     fs.writeFileSync(tableFile, JSON.stringify(table))
   })
 
-  setListening(false)
-  ipcMain.on('listen', (_event, on: boolean) => setListening(Boolean(on)))
 
   ipcMain.on('log', (_event, message: string) => {
     console.log(`[hud] ${message}`)
@@ -1134,18 +1132,6 @@ async function saveThenQuit(): Promise<void> {
   app.quit()
 }
 
-/** Exists while the open-palm gesture is held, so the listener needs no wake word. */
-const LISTEN_FLAG = path.join(os.tmpdir(), 'jarvis-palm-listen.flag')
-
-function setListening(on: boolean): void {
-  try {
-    if (on) fs.writeFileSync(LISTEN_FLAG, 'on')
-    else fs.rmSync(LISTEN_FLAG, { force: true })
-  } catch {
-    /* the gesture just won't switch the listener */
-  }
-}
-
 /** Start the speech listener for Nova's quick commands and free talk. */
 async function startNovaEar(): Promise<void> {
   const script = path.join(app.getAppPath(), 'scripts', 'nova-ear.ps1')
@@ -1156,7 +1142,7 @@ async function startNovaEar(): Promise<void> {
   if (quitting) return
   const child = spawn(
     'powershell.exe',
-    ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sentences', sentencesFile, '-Flag', LISTEN_FLAG],
+    ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-Sentences', sentencesFile],
     { windowsHide: true },
   )
   lyraEar = child
@@ -1190,7 +1176,6 @@ app.on('will-quit', () => {
   quitting = true
   disengage()
   lyraEar?.kill()
-  setListening(false)
   globalShortcut.unregisterAll()
 })
 

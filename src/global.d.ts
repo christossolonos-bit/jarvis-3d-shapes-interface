@@ -39,8 +39,6 @@ declare global {
       /** Ask Nova something. She answers in text, with her voice as mp3 when it works. */
       askNova(text: string, context: NovaContext, image?: string): Promise<NovaAnswer>
       /** A short line in Nova's voice as mp3 base64, made once and cached. Null when there is no voice. */
-      /** Tell the speech listener the open-palm gesture is held, so no wake word is needed. */
-      listen(on: boolean): void
       /** The command deck's apps and projects. */
       deckItems(): Promise<DeckItem[]>
       /** Open an app or start a project; Jarvis then steps aside. */

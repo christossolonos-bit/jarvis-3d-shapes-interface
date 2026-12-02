@@ -410,30 +410,6 @@
         opacity: 0;
         transition: opacity 0.35s, transform 0.35s;
       }
-      body.listening #cursor {
-        border-color: #ffcf9e;
-        box-shadow: 0 0 0 6px rgba(255, 207, 158, 0.25), 0 0 22px rgba(255, 207, 158, 0.7);
-      }
-      #listen {
-        position: fixed;
-        left: 50%;
-        bottom: 132px;
-        transform: translateX(-50%);
-        padding: 6px 14px;
-        border: 1px solid rgba(255, 207, 158, 0.6);
-        border-radius: 999px;
-        background: rgba(30, 16, 6, 0.8);
-        color: #ffe6cc;
-        font: 700 11px Segoe UI, sans-serif;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        pointer-events: none;
-        z-index: 6;
-        display: none;
-      }
-      body.listening #listen {
-        display: block;
-      }
       #nova.on {
         opacity: 1;
         transform: translateX(-50%) translateY(0);
@@ -450,7 +426,6 @@
     <div id="scanlines"></div>
     <div id="hint">Starting camera</div>
     <div id="nova"></div>
-    <div id="listen">Listening — speak to Nova</div>
     <div id="stats">Waiting for a hand…</div>
     <div id="cursor"></div>
     <script type="module" src="./renderer.js"></script>

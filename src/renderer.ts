@@ -1,5 +1,5 @@
 import { palmSpan } from './depth'
-import { fingerExtended, grabPoint, isGrabbing } from './fingers'
+import { grabPoint, isGrabbing } from './fingers'
 import { createAimSmoother, handKeys, pickPrimary } from './hand-pointers'
 import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
@@ -395,54 +395,16 @@ async function askNova(text: string): Promise<void> {
   }
 }
 
-/**
- * Open-palm "listen" gesture: hold an open hand still for a moment and Nova listens without her name.
- * Listening lasts while the palm is up and a little after, since a sentence ends after you lower your hand.
- */
-const PALM_HOLD_MS = 600
-const LISTEN_AFTER_MS = 2500
-let palmSince: number | null = null
-let palmLast: { x: number; y: number; t: number } | null = null
-let listenUntil = 0
-let listenSent = false
-
-function listeningNow(): boolean {
-  return performance.now() < listenUntil
-}
-
-function updatePalm(hand: Point[] | null, tip: Point | null, blocked: boolean, now: number): void {
-  const open = Boolean(hand && hand.length >= 21 && [1, 2, 3, 4].every((finger) => fingerExtended(hand, finger)))
-  let speed = 0
-  if (tip && palmLast && now > palmLast.t) speed = (Math.hypot(tip.x - palmLast.x, tip.y - palmLast.y) / (now - palmLast.t)) * 1000
-  palmLast = tip ? { x: tip.x, y: tip.y, t: now } : null
-  // Still and open, and not pointing at the menu.
-  if (open && !blocked && speed < 300) {
-    palmSince ??= now
-    if (now - palmSince >= PALM_HOLD_MS) listenUntil = now + LISTEN_AFTER_MS
-  } else {
-    palmSince = null
-  }
-  syncListening()
-}
-
-function syncListening(): void {
-  const on = listeningNow()
-  if (on === listenSent) return
-  listenSent = on
-  window.jarvis.listen(on)
-  document.body.classList.toggle('listening', on)
-}
-
 /** Something was said: a quick command runs at once, anything else goes to Nova. */
 function heard(text: string): void {
   const { addressed, rest } = stripWake(text)
-  const palm = listeningNow() || performance.now() < listenUntil + LISTEN_AFTER_MS
-  if ((!addressed && !palm) || !rest) {
+  // Nova only listens when you say her name (or "Jarvis").
+  if (!addressed || !rest) {
     window.jarvis.log(`heard without wake word: ${text}`)
     return
   }
   const action = parseCommand(rest, props.activeLabel())
-  window.jarvis.log(`heard${addressed ? '' : ' (palm)'}: ${text}${action ? ` → ${action.kind}` : ' → Nova'}`)
+  window.jarvis.log(`heard: ${text}${action ? ` → ${action.kind}` : ' → Nova'}`)
   if (action) {
     const outcome = runAction(action)
     status = outcome.text
@@ -464,14 +426,13 @@ let whisperOn = false
 let micOn = false
 
 function voiceReadyLine(): string {
-  return `Voice: ready${whisperOn ? ' · Whisper on' : micOn ? ' · Whisper off (no Groq key)' : ''} — "Nova, …" or open palm`
+  return `Voice: ready${whisperOn ? ' · Whisper on' : micOn ? ' · Whisper off (no Groq key)' : ''} — say "Nova, …"`
 }
 
 async function refineAndHandle(text: string, sure: boolean, list: 'command' | 'talk'): Promise<void> {
   const addressed = stripWake(text).addressed
-  const palm = listeningNow() || performance.now() < listenUntil + LISTEN_AFTER_MS
   // Background talk that was not meant for Nova is never sent anywhere.
-  if (!addressed && !palm) {
+  if (!addressed) {
     window.jarvis.log(`heard without wake word: ${text}`)
     return
   }
@@ -534,7 +495,6 @@ function tick(): void {
   const tickNow = performance.now()
   fps.drawCount += 1
   countFps(tickNow)
-  syncListening()
   if (!vision || !pinsCtx || camera.readyState < 2) return
   if (fps.cam > 0 ? !freshFrame : camera.currentTime === lastVideoTime) return
   freshFrame = false
@@ -630,9 +590,6 @@ function tick(): void {
       overMenu = Boolean(armedMenu || armedDeck)
     }
 
-    const primaryHand = primary ? frame.hands[handPtrs.indexOf(primary)]?.image ?? null : null
-    updatePalm(primary && !primary.grabbing ? primaryHand : null, primary?.tip ?? null, overMenu, now)
-    if (listeningNow()) menuLine = 'Listening — speak to Nova (no name needed)'
 
     if (primary?.edgeDown && armedDeck && grabCount < 2) {
       const item = armedDeck

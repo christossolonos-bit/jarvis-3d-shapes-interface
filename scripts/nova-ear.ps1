@@ -2,17 +2,14 @@
 #   READY                      the listener is running
 #   HEARD <confidence> [<list>] <text>  something said, such as "nova take it apart"
 #   QUIET <confidence> [<list>] <text>  something too unclear to act on
-#   <list> is which phrases matched: command, talk, free command or free talk
+#   <list> is which phrases matched: command or talk
 #   ERR <message>              the listener could not start, or lost the microphone
 #
 # -Sentences  a text file with one quick command per line, without the wake word
-# -Flag       a file that exists while the open-palm "listen" gesture is held;
-#             then no wake word is needed
 # -Wave       a .wav file to listen to in place of the microphone (for tests)
 # -Floor      the lowest confidence, from 0 to 1, that counts as heard
 param(
   [string]$Sentences = '',
-  [string]$Flag = '',
   [string]$Wave = '',
   [double]$Floor = 0.55
 )
@@ -50,26 +47,22 @@ try {
   }
   if ($known.Count -eq 0) { $known = @('take it apart', 'spin it', 'stop') }
 
+  # Everything starts with the wake word: "Nova" or "Jarvis".
   # Quick commands are a fixed list, heard far more reliably than free speech.
-  # Anything else is free speech for Nova. Each comes in two forms:
-  # with the wake word (always on), and without it (only while the palm is up).
-  function Load([string]$name, [bool]$wake, [bool]$dictation, [int]$priority, [double]$weight) {
+  # Anything else after the wake word is free speech for Nova.
+  function Load([string]$name, [bool]$dictation, [int]$priority, [double]$weight) {
     $built = Builder
-    if ($wake) { $built.Append((Words @('jarvis', 'hey jarvis', 'nova', 'hey nova'))) }
+    $built.Append((Words @('jarvis', 'hey jarvis', 'nova', 'hey nova')))
     if ($dictation) { $built.AppendDictation() } else { $built.Append((Words $known)) }
     $grammar = New-Object System.Speech.Recognition.Grammar -ArgumentList $built
     $grammar.Name = $name
     $grammar.Priority = $priority
     $grammar.Weight = $weight
-    $grammar.Enabled = $wake
     $engine.LoadGrammar($grammar)
-    return $grammar
   }
 
-  $null = Load 'command' $true $false 10 1.0
-  $null = Load 'talk' $true $true 0 0.6
-  $freeCommand = Load 'free command' $false $false 9 1.0
-  $freeTalk = Load 'free talk' $false $true 0 0.5
+  Load 'command' $false 10 1.0
+  Load 'talk' $true 0 0.6
 
   if ($Wave) { $engine.SetInputToWaveFile($Wave) } else { $engine.SetInputToDefaultAudioDevice() }
 } catch {
@@ -81,14 +74,7 @@ Say 'READY'
 
 while ($true) {
   try {
-    # The palm gesture switches on the phrases that need no wake word.
-    $free = [bool]($Flag -and (Test-Path -LiteralPath $Flag))
-    if ($freeCommand.Enabled -ne $free) {
-      $freeCommand.Enabled = $free
-      $freeTalk.Enabled = $free
-    }
-    # Short wait, so the palm switch takes effect quickly. A sentence already started is still heard in full.
-    $result = $engine.Recognize([TimeSpan]::FromSeconds(1))
+    $result = $engine.Recognize([TimeSpan]::FromSeconds(8))
     if ($null -eq $result) {
       if ($Wave) { break }
       continue
