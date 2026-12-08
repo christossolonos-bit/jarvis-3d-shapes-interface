@@ -41,6 +41,7 @@ const api = {
   deckFolder: (id: string): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('deck-folder', id),
   whisperReady: (): Promise<boolean> => ipcRenderer.invoke('whisper-ready'),
   transcribe: (wav: ArrayBuffer): Promise<string | null> => ipcRenderer.invoke('transcribe', wav),
+  systemStats: (): Promise<{ cpu: number | null; mem: number }> => ipcRenderer.invoke('system-stats'),
   stepAside: (): Promise<void> => ipcRenderer.invoke('step-aside'),
   comeBack: (): Promise<void> => ipcRenderer.invoke('come-back'),
   onVisibility: (callback: (shown: boolean) => void): (() => void) => {

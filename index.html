@@ -390,6 +390,365 @@
         0% { box-shadow: 0 0 0 2px #fff, 0 0 40px #7ad7ff; background: rgba(60, 140, 190, 0.9); }
         100% { box-shadow: none; }
       }
+      /* ---- Helmet mode: the view from inside the visor ---- */
+      #helmet {
+        position: fixed;
+        inset: 0;
+        z-index: 4;
+        pointer-events: none;
+        display: none;
+        color: #9fe7ff;
+        font: 11px/1.35 Consolas, ui-monospace, monospace;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        text-shadow: 0 0 6px rgba(80, 200, 255, 0.6);
+      }
+      body.helmet #helmet {
+        display: block;
+      }
+      body.helmet #stats,
+      body.helmet #scanlines {
+        display: none;
+      }
+      /* Curved glass: dark at the edges, clear in the middle, a cool tint over all. */
+      #helmet .visor {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(ellipse 74% 80% at 50% 47%, transparent 58%, rgba(0, 10, 20, 0.55) 78%, rgba(0, 4, 8, 0.97) 100%),
+          linear-gradient(180deg, rgba(0, 6, 12, 0.75), transparent 16%, transparent 84%, rgba(0, 6, 12, 0.8)),
+          linear-gradient(115deg, rgba(120, 220, 255, 0.06), transparent 30%, transparent 70%, rgba(120, 220, 255, 0.04));
+      }
+      #helmet .visor-rim {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #helmet .visor-rim path {
+        fill: none;
+        stroke: rgba(110, 215, 255, 0.35);
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+        filter: drop-shadow(0 0 4px rgba(80, 200, 255, 0.8));
+      }
+      #helmet .hud {
+        position: absolute;
+        inset: 0;
+        transition: transform 0.08s linear;
+      }
+      /* Compass across the top: follows where you turn your head. */
+      #helmet .compass {
+        position: absolute;
+        top: 22px;
+        left: 50%;
+        width: min(520px, 46vw);
+        height: 38px;
+        transform: translateX(-50%);
+        overflow: hidden;
+        -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+        mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+      }
+      #helmet .compass-strip {
+        position: absolute;
+        left: 50%;
+        top: 0;
+        height: 100%;
+      }
+      #helmet .compass-strip i {
+        position: absolute;
+        top: 0;
+        width: 1px;
+        height: 7px;
+        background: rgba(140, 220, 255, 0.55);
+      }
+      #helmet .compass-strip i.major {
+        height: 12px;
+        background: #9fe7ff;
+      }
+      #helmet .compass-strip b,
+      #helmet .compass-strip em {
+        position: absolute;
+        top: 14px;
+        transform: translateX(-50%);
+        font-style: normal;
+      }
+      #helmet .compass-strip b {
+        font-weight: 700;
+        color: #d6f6ff;
+      }
+      #helmet .compass-strip em {
+        font-size: 9px;
+        opacity: 0.6;
+      }
+      #helmet .compass-mark {
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        border: 5px solid transparent;
+        border-bottom-color: #ffd27a;
+        transform: translateX(-50%);
+      }
+      #helmet .compass-read {
+        position: absolute;
+        right: 0;
+        top: 12px;
+        color: #ffd27a;
+        display: none;
+      }
+      /* Horizon: tilts and rises with your head. */
+      #helmet .horizon {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(560px, 50vw);
+        height: 0;
+        transform: translate(-50%, -50%);
+      }
+      #helmet .horizon i {
+        position: absolute;
+        top: 0;
+        height: 1px;
+        background: rgba(140, 220, 255, 0.55);
+      }
+      #helmet .h-left {
+        left: 0;
+        width: 22%;
+      }
+      #helmet .h-right {
+        right: 0;
+        width: 22%;
+      }
+      #helmet .h-dot {
+        left: 50%;
+        width: 6px;
+        height: 6px !important;
+        margin: -3px 0 0 -3px;
+        border-radius: 50%;
+        background: none !important;
+        border: 1px solid rgba(160, 230, 255, 0.7);
+      }
+      /* Readouts on the left and right of the glass. */
+      #helmet .readout {
+        position: absolute;
+        top: 50%;
+        width: 178px;
+        transform: translateY(-50%);
+        padding: 10px 12px;
+        border-top: 1px solid rgba(110, 215, 255, 0.45);
+        border-bottom: 1px solid rgba(110, 215, 255, 0.45);
+        background: linear-gradient(90deg, rgba(0, 30, 50, 0.35), transparent);
+      }
+      #helmet .readout.left {
+        left: max(32px, 4vw);
+        clip-path: polygon(0 0, 100% 0, 92% 100%, 0 100%);
+      }
+      #helmet .readout.right {
+        right: max(32px, 4vw);
+        background: linear-gradient(270deg, rgba(0, 30, 50, 0.35), transparent);
+        clip-path: polygon(0 0, 100% 0, 100% 100%, 8% 100%);
+        padding-left: 24px;
+        text-align: right;
+      }
+      #helmet .hud-title {
+        margin-bottom: 6px;
+        color: #ffd27a;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+      }
+      #helmet .hud-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 1px 0;
+      }
+      #helmet .hud-row span:first-child {
+        opacity: 0.65;
+      }
+      #helmet .hud-bar {
+        position: relative;
+        width: 74px;
+        height: 6px;
+        margin-top: 4px;
+        border: 1px solid rgba(140, 220, 255, 0.5);
+      }
+      #helmet .hud-bar i {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        background: #6fd6ff;
+        box-shadow: 0 0 6px #6fd6ff;
+        transition: width 0.15s;
+      }
+      #helmet .hud-bar i.hot {
+        background: #ff8a6b;
+        box-shadow: 0 0 6px #ff8a6b;
+      }
+      /* Target lock on the hologram in focus. */
+      #helmet .target {
+        position: absolute;
+        width: 150px;
+        height: 150px;
+        margin: -75px 0 0 -75px;
+        display: none;
+        transition: left 0.08s linear, top 0.08s linear;
+      }
+      #helmet .target svg {
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      #helmet .target circle,
+      #helmet .target path {
+        fill: none;
+        stroke: #7ad7ff;
+        stroke-width: 1.4;
+        filter: drop-shadow(0 0 3px rgba(80, 200, 255, 0.9));
+      }
+      #helmet .t-spin {
+        stroke-dasharray: 12 8;
+        transform-origin: 60px 60px;
+        animation: t-spin 6s linear infinite;
+      }
+      #helmet .t-inner {
+        opacity: 0.4;
+        stroke-dasharray: 2 6;
+      }
+      #helmet .target.locked circle,
+      #helmet .target.locked path {
+        stroke: #ffd27a;
+        filter: drop-shadow(0 0 4px rgba(255, 210, 122, 0.9));
+      }
+      #helmet .target.locked .t-spin {
+        animation-duration: 1.2s;
+      }
+      #helmet .target-label {
+        position: absolute;
+        left: 100%;
+        top: 8px;
+        padding-left: 8px;
+        white-space: nowrap;
+        border-left: 1px solid rgba(110, 215, 255, 0.6);
+      }
+      #helmet .target-label b {
+        display: block;
+        color: #d6f6ff;
+      }
+      #helmet .target-label span {
+        font-size: 10px;
+        opacity: 0.8;
+      }
+      @keyframes t-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      /* Boot-up when the helmet goes on. */
+      #helmet .boot {
+        position: absolute;
+        inset: 0;
+        display: none;
+      }
+      #helmet.booting .boot {
+        display: block;
+      }
+      #helmet.booting .readout,
+      #helmet.booting .compass,
+      #helmet.booting .horizon {
+        animation: hud-in 1.4s ease-out both;
+      }
+      #helmet.booting .readout.right {
+        animation-delay: 0.25s;
+      }
+      #helmet.booting .compass {
+        animation-delay: 0.5s;
+      }
+      #helmet.booting .visor {
+        animation: visor-down 0.9s ease-out both;
+      }
+      #helmet .boot-ring {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 40px;
+        height: 40px;
+        border: 2px solid #7ad7ff;
+        border-radius: 50%;
+        box-shadow: 0 0 20px #7ad7ff;
+        transform: translate(-50%, -50%);
+        animation: boot-ring 1.6s ease-out both;
+      }
+      #helmet .boot-lines {
+        position: absolute;
+        left: 50%;
+        top: calc(50% + 70px);
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      #helmet .boot-lines span {
+        opacity: 0;
+        animation: boot-line 1.8s ease-out both;
+      }
+      #helmet .boot-lines span:nth-child(2) { animation-delay: 0.3s; }
+      #helmet .boot-lines span:nth-child(3) { animation-delay: 0.6s; }
+      #helmet .boot-lines span:nth-child(4) { animation-delay: 0.9s; color: #ffd27a; }
+      @keyframes boot-ring {
+        0% { width: 20px; height: 20px; opacity: 1; }
+        100% { width: 140vmax; height: 140vmax; opacity: 0; }
+      }
+      @keyframes boot-line {
+        0% { opacity: 0; transform: translateY(6px); }
+        25%, 75% { opacity: 1; transform: none; }
+        100% { opacity: 0; }
+      }
+      @keyframes hud-in {
+        0% { opacity: 0; filter: blur(6px); }
+        40% { opacity: 0.4; }
+        55% { opacity: 0.1; }
+        100% { opacity: 1; filter: none; }
+      }
+      @keyframes visor-down {
+        0% { clip-path: inset(0 0 100% 0); }
+        100% { clip-path: inset(0 0 0 0); }
+      }
+      /* The side panels slide out of the visor and come back when your hand reaches that edge. */
+      body.helmet #deck,
+      body.helmet #cast-menu {
+        transition: transform 0.3s ease, opacity 0.3s ease;
+        opacity: 0;
+      }
+      body.helmet #deck {
+        transform: translateX(-110%);
+      }
+      body.helmet #cast-menu {
+        transform: translateX(110%);
+      }
+      body.helmet #deck.near,
+      body.helmet #cast-menu.near {
+        transform: none;
+        opacity: 1;
+      }
+      body.helmet #trash {
+        opacity: 0;
+        transition: opacity 0.25s;
+      }
+      body.helmet #trash.near {
+        opacity: 1;
+      }
+      /* Hints at the bottom of the visor, Nova below the compass. */
+      body.helmet #hint {
+        top: auto;
+        bottom: 54px;
+        z-index: 5;
+      }
+      body.helmet #nova {
+        top: 78px;
+      }
       /* What Nova says, and what you said to her. */
       #nova {
         position: fixed;

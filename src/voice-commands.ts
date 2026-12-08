@@ -19,6 +19,7 @@ export type WorkshopAction =
   | { kind: 'folder'; id: string }
   | { kind: 'hide' }
   | { kind: 'camera'; on: boolean }
+  | { kind: 'helmet'; on: boolean }
   | { kind: 'back' }
 
 /** Apps and projects on the command deck, which voice can open. Set once the deck is loaded. */
@@ -65,6 +66,8 @@ export const PHRASES: Array<{ say: string[]; action: WorkshopAction }> = [
   { say: ['step aside', 'hide', 'go away', 'minimize', 'hide the workshop'], action: { kind: 'hide' } },
   { say: ['show the camera', 'camera on', 'show me the camera', 'turn the camera on', 'show me'], action: { kind: 'camera', on: true } },
   { say: ['hide the camera', 'camera off', 'turn the camera off', 'hide me'], action: { kind: 'camera', on: false } },
+  { say: ['helmet on', 'helmet mode', 'put the helmet on', 'suit up', 'helmet up', 'visor down'], action: { kind: 'helmet', on: true } },
+  { say: ['helmet off', 'take the helmet off', 'helmet down', 'visor up', 'exit helmet mode'], action: { kind: 'helmet', on: false } },
 ]
 
 /** Lead-ins for making a shape: "show me a reactor". */
@@ -194,6 +197,7 @@ export function splitReply(reply: string): { say: string; action: WorkshopAction
   const say = reply.replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim()
   if (!match) return { say, action: null }
   const words = plain(match[1])
+  if (words === 'helmet on' || words === 'helmet off') return { say, action: { kind: 'helmet', on: words === 'helmet on' } }
   if (words.startsWith('open ')) {
     const id = launchableIn(words.slice(5)) ?? launchables.find((item) => item.id === words.slice(5).replace(/ /g, '-'))?.id
     return { say, action: id ? { kind: 'launch', id } : null }
@@ -212,7 +216,7 @@ export function splitReply(reply: string): { say: string; action: WorkshopAction
  * so a chat or a question about the room never pulls a model apart by itself.
  */
 export function asksForAction(text: string): boolean {
-  return /\b(show|make|build|create|load|give|bring|get|open|apart|pieces|parts|inside|together|assemble|rebuild|spin|turn|rotate|launch|run|go to|play|watch|check|hide|stop|bigger|larger|smaller|shrink|closer|nearer|further|back|away|delete|remove|trash|throw|toss|clear|want|let me|can i|could you|can you|please)\b/.test(
+  return /\b(show|make|build|create|load|give|bring|get|open|apart|pieces|parts|inside|together|assemble|rebuild|spin|turn|rotate|helmet|suit up|visor|launch|run|go to|play|watch|check|hide|stop|bigger|larger|smaller|shrink|closer|nearer|further|back|away|delete|remove|trash|throw|toss|clear|want|let me|can i|could you|can you|please)\b/.test(
     plain(text),
   )
 }

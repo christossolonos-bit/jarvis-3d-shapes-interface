@@ -5,6 +5,7 @@ import {
   type NormalizedLandmark,
 } from '@mediapipe/tasks-vision'
 import type { HandSample, Vec3 } from './hand-space'
+import { headPose, type HeadPose } from './head-pose'
 import type { AssetUrls, FaceBox, Point } from './types'
 
 export type TrackedHand = HandSample & {
@@ -13,6 +14,8 @@ export type TrackedHand = HandSample & {
 
 export type VisionFrame = {
   face: FaceBox | null
+  /** Which way the head points, when the face model ran this frame and found a face. */
+  head: HeadPose | null
   hands: TrackedHand[]
 }
 
@@ -49,19 +52,24 @@ async function makeHands(fileset: Awaited<ReturnType<typeof FilesetResolver.forV
   })
 }
 
-/** `face: false` skips loading the face model, which saves memory and start-up time. */
+function makeFace(fileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>, model: string, delegate: 'GPU' | 'CPU' = 'GPU') {
+  return FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: model, delegate },
+    runningMode: 'VIDEO',
+    numFaces: 1,
+    outputFaceBlendshapes: false,
+    outputFacialTransformationMatrixes: false,
+  })
+}
+
+/**
+ * `face: false` skips loading the face model at start, which saves memory and start-up time.
+ * It can still be loaded later with enableFace(), for example for the helmet's head tracking.
+ */
 export async function createVision(urls: AssetUrls, options: { face?: boolean } = {}) {
   const fileset = await FilesetResolver.forVisionTasks(urls.wasmUrl)
-  const face =
-    options.face === false
-      ? null
-      : await FaceLandmarker.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: urls.faceModelUrl, delegate: 'CPU' },
-          runningMode: 'VIDEO',
-          numFaces: 1,
-          outputFaceBlendshapes: false,
-          outputFacialTransformationMatrixes: false,
-        })
+  let face: FaceLandmarker | null = options.face === false ? null : await makeFace(fileset, urls.faceModelUrl)
+  let faceLoading: Promise<void> | null = null
   let hands: HandLandmarker
   let delegate: 'GPU' | 'CPU' = 'GPU'
   try {
@@ -77,12 +85,21 @@ export async function createVision(urls: AssetUrls, options: { face?: boolean } 
   return {
     /** Where the hand model runs: the graphics card, or the processor as a fallback. */
     delegate,
+    /** Load the face model if it is not loaded yet. Safe to call many times. */
+    enableFace(): Promise<void> {
+      if (face) return Promise.resolve()
+      // On the processor: on the graphics card it slowed the hand model down (tested 2026-12-08).
+      faceLoading ??= makeFace(fileset, urls.faceModelUrl, 'CPU').then((made) => {
+        face = made
+      })
+      return faceLoading
+    },
     /**
      * Landmarks stay in the video frame's own 0–1 space (not mirrored).
      * Mirror the video + overlay together in CSS so dots stay glued to fingers.
      */
     detect(video: HTMLVideoElement, now: number, wantFace = true): VisionFrame {
-      if (video.videoWidth === 0) return { face: null, hands: [] }
+      if (video.videoWidth === 0) return { face: null, head: null, hands: [] }
 
       const faceTime = Math.max(Math.round(now), lastFace + 1)
       const handTime = Math.max(Math.round(now), lastHand + 1)
@@ -95,8 +112,10 @@ export async function createVision(urls: AssetUrls, options: { face?: boolean } 
       const imageHands = handResult.landmarks ?? []
       const worldHands = handResult.worldLandmarks ?? []
 
+      const facePlain = facePoints?.length ? asPoints(facePoints) : null
       return {
-        face: facePoints?.length ? boxOf(asPoints(facePoints)) : null,
+        face: facePlain ? boxOf(facePlain) : null,
+        head: facePlain ? headPose(facePlain, video.videoWidth / Math.max(video.videoHeight, 1)) : null,
         hands: imageHands.map((landmarks, index) => {
           const name = handResult.handedness?.[index]?.[0]?.categoryName ?? ''
           const score = handResult.handedness?.[index]?.[0]?.score ?? 0

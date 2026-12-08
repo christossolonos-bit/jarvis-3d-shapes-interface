@@ -48,6 +48,8 @@ declare global {
       whisperReady(): Promise<boolean>
       /** Whisper's transcript of a spoken sentence (16 kHz WAV), or null. */
       transcribe(wav: ArrayBuffer): Promise<string | null>
+      /** CPU and memory use, 0–1, since the last call. */
+      systemStats(): Promise<{ cpu: number | null; mem: number }>
       stepAside(): Promise<void>
       comeBack(): Promise<void>
       onVisibility(callback: (shown: boolean) => void): () => void

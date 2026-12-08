@@ -87,6 +87,8 @@ export type PropLayer = {
   dispose(): void
   /** Voice and assistant actions on the active shape. Each returns its name, or null when there is none. */
   activeLabel(): string | null
+  /** Distance and number of pieces of the hologram in focus, for the helmet's target lock. */
+  activeInfo(): { depth: number; parts: number } | null
   pullApart(apart: boolean): string | null
   spinActive(): string | null
   stopActive(): string | null
@@ -677,6 +679,10 @@ export function createPropLayer(canvas: HTMLCanvasElement): PropLayer {
 
     activeLabel(): string | null {
       return active?.label ?? null
+    },
+
+    activeInfo(): { depth: number; parts: number } | null {
+      return active ? { depth: active.depth, parts: active.parts.length } : null
     },
 
     activeScreen(viewW: number, viewH: number): { x: number; y: number } | null {

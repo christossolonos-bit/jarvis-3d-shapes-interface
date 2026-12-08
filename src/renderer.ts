@@ -5,6 +5,7 @@ import { coverRect } from './hub-math'
 import { drawHandPins } from './pins'
 import { createPropLayer, MAX_SHAPES } from './prop-layer'
 import { createDeckPanel } from './deck-panel'
+import { createHelmet } from './helmet'
 import { createMic } from './mic'
 import { createShapeMenu, type ShapeMenuHit } from './shape-menu'
 import { shapeKind, type ShapeKind } from './shapes'
@@ -19,6 +20,13 @@ const hint = document.querySelector('#hint') as HTMLDivElement
 const stats = document.querySelector('#stats') as HTMLDivElement
 const cursor = document.querySelector('#cursor') as HTMLDivElement
 const caption = document.querySelector('#nova') as HTMLDivElement
+const helmet = createHelmet(document.body)
+let systemStats: { cpu: number | null; mem: number | null } = { cpu: null, mem: null }
+let frameNumber = 0
+/** The face model does not run every frame; keep the last head reading for a moment between runs. */
+let lastHead: { pose: import('./head-pose').HeadPose; at: number } | null = null
+let deckNear = false
+let menuNear = false
 const pinsCtx = pins.getContext('2d')
 const props = createPropLayer(world)
 const menu = createShapeMenu(document.body)
@@ -62,6 +70,12 @@ let lastStats: string[] = []
 let voiceLine = 'Voice: starting'
 let novaBusy = false
 let novaAudio: HTMLAudioElement | null = null
+let novaLooking = false
+
+function novaState(): 'standby' | 'thinking' | 'looking' | 'speaking' {
+  if (novaBusy) return novaLooking ? 'looking' : 'thinking'
+  return novaAudio && !novaAudio.paused && !novaAudio.ended ? 'speaking' : 'standby'
+}
 let captionTimer = 0
 
 function showHint(text?: string): void {
@@ -286,6 +300,11 @@ function runAction(action: WorkshopAction): Outcome {
     case 'back':
       void window.jarvis.comeBack()
       return { text: 'Back.', say: "I'm back." }
+    case 'helmet':
+      setHelmet(action.on)
+      return action.on
+        ? { text: 'Helmet on — the HUD follows your head.', say: 'Helmet on.' }
+        : { text: 'Helmet off.', say: 'Helmet off.' }
     case 'camera':
       setCameraShown(action.on)
       return action.on
@@ -313,6 +332,17 @@ setCameraShown((() => {
     return false
   }
 })())
+
+/** Helmet view: the visor HUD. It needs the face model for head tracking, loaded the first time. */
+function setHelmet(on: boolean): void {
+  helmet.setOn(on)
+  if (on) void vision?.enableFace().catch((error) => window.jarvis.log(`face model: ${String(error)}`))
+  try {
+    localStorage.setItem('jarvis.helmet', on ? 'on' : 'off')
+  } catch {
+    /* remembering is optional */
+  }
+}
 
 /** Open a deck app or project. Jarvis steps aside afterwards so it is not covering it. */
 function openDeckItem(item: DeckItem, folder = false): void {
@@ -372,6 +402,7 @@ async function askNova(text: string): Promise<void> {
   }
   novaBusy = true
   const image = LOOK.test(text.toLowerCase()) ? cameraPicture() : undefined
+  novaLooking = Boolean(image)
   voiceLine = image ? 'Voice: Nova is looking…' : 'Voice: Nova is thinking…'
   showCaption(`Heard: "${text}" — Nova is ${image ? 'looking' : 'thinking'}…`, 60000)
   try {
@@ -502,7 +533,10 @@ function tick(): void {
   fps.trackCount += 1
   try {
     const now = tickNow
-    const frame = vision.detect(camera, now, false)
+    // In helmet mode the face model runs every other frame, for head tracking.
+    frameNumber += 1
+    const frame = vision.detect(camera, now, helmet.isOn() && frameNumber % 6 === 0)
+    if (frame.head) lastHead = { pose: frame.head, at: now }
     fps.detectSum += performance.now() - now
     const viewW = window.innerWidth
     const viewH = window.innerHeight
@@ -672,6 +706,37 @@ function tick(): void {
     const gesture =
       grabCount >= 2 ? 'two fists' : anyGrab ? 'fist grab' : frame.hands.length ? 'open / point' : 'no hand'
 
+    if (helmet.isOn()) {
+      // The side panels slide in when your hand reaches that edge of the visor, and out when it leaves.
+      const tipX = primary?.tip.x ?? -1
+      const deckEdge = deckNear ? deck.root.getBoundingClientRect().width + 90 : 130
+      const menuEdge = menuNear ? viewW - menu.root.getBoundingClientRect().width - 90 : viewW - 130
+      deckNear = tipX >= 0 && tipX < deckEdge
+      menuNear = tipX >= 0 && tipX > menuEdge
+      deck.root.classList.toggle('near', deckNear)
+      menu.root.classList.toggle('near', menuNear)
+      menu.trash.classList.toggle('near', drag.held)
+      const info = props.activeInfo()
+      const spot = props.activeScreen(viewW, viewH)
+      helmet.update(
+        {
+          head: lastHead && now - lastHead.at < 800 ? lastHead.pose : null,
+          target: spot && info ? { ...spot, label: props.activeLabel() ?? '', depth: info.depth, parts: info.parts, held: drag.held } : null,
+          camFps: fps.cam,
+          trackFps: fps.track,
+          detectMs: fps.detectMs,
+          micLevel: mic.level(),
+          voice: voiceLine.startsWith('Voice: ready') ? 'ready' : voiceLine.replace(/^Voice:?\s*/, '').slice(0, 14),
+          nova: novaState(),
+          whisper: whisperOn,
+          cpu: systemStats.cpu,
+          mem: systemStats.mem,
+          shapes: props.count(),
+        },
+        now,
+      )
+    }
+
     showStats(
       [
         menuLine,
@@ -693,6 +758,7 @@ function tick(): void {
 
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') void window.jarvis.quit()
+  if (event.key === 'h' || event.key === 'H') setHelmet(!helmet.isOn())
 })
 
 // The main process calls this before quitting, so the table is saved however Jarvis is closed.
@@ -735,6 +801,15 @@ async function main(): Promise<void> {
     vision = await createVision(await window.jarvis.assets(), { face: false })
     status = GESTURES
     showHint()
+    // Put the helmet back on if it was on last time.
+    try {
+      if (localStorage.getItem('jarvis.helmet') === 'on') setHelmet(true)
+    } catch {
+      /* remembering is optional */
+    }
+    window.setInterval(() => {
+      if (helmet.isOn()) void window.jarvis.systemStats().then((stats) => (systemStats = stats)).catch(() => undefined)
+    }, 1500)
     window.jarvis.log('workshop ready')
   } catch (error) {
     status = error instanceof Error ? error.message : String(error)

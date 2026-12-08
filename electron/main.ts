@@ -911,6 +911,22 @@ app.whenReady().then(() => {
       return null
     }
   })
+  // CPU and memory use, 0–1, for the helmet's status readout.
+  let cpuBefore = os.cpus().map((cpu) => cpu.times)
+  ipcMain.handle('system-stats', () => {
+    const now = os.cpus().map((cpu) => cpu.times)
+    let busy = 0
+    let total = 0
+    now.forEach((times, i) => {
+      const before = cpuBefore[i] ?? times
+      const spent = (key: keyof typeof times): number => times[key] - before[key]
+      const all = spent('user') + spent('nice') + spent('sys') + spent('idle') + spent('irq')
+      total += all
+      busy += all - spent('idle')
+    })
+    cpuBefore = now
+    return { cpu: total > 0 ? busy / total : null, mem: 1 - os.freemem() / os.totalmem() }
+  })
   ipcMain.handle('step-aside', () => stepAside())
   ipcMain.handle('come-back', () => comeBack())
   ipcMain.handle('nova-ask', async (_event, payload: { text: string; context: NovaContext; image?: string }) => {

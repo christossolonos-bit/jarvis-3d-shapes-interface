@@ -22,6 +22,7 @@ import { createPinchTracker } from './pinch'
 import { depthFromHand, handToWorld, isPinching, palmBasis } from './hand-space'
 import { siteFor, youtubeMusicSearchUrl, youtubeSearchUrl } from './sites'
 import { layoutBeside } from './beside'
+import { headPose } from './head-pose'
 import { depthFromSpan, MAX_DEPTH, MIN_DEPTH } from './depth'
 import { partsOf, SHAPE_KINDS } from './shapes'
 import { asksForAction, commandSentences, parseCommand, setLaunchables, splitReply, stripWake } from './voice-commands'
@@ -666,5 +667,30 @@ assert(joined?.kind === 'launch' && joined.id === 'story-maker', 'Whisper writin
 const split = parseCommand('open you tube')
 assert(split?.kind === 'launch' && split.id === 'youtube', 'Whisper writing You Tube as two words still opens it')
 setLaunchables([])
+
+// Helmet: head pose from face points, and the helmet voice commands.
+function face(noseX: number, eyeTilt = 0): Array<{ x: number; y: number }> {
+  const points = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5 }))
+  points[234] = { x: 0.4, y: 0.5 } // cheek on the image's left
+  points[454] = { x: 0.6, y: 0.5 } // cheek on the image's right
+  points[1] = { x: noseX, y: 0.52 } // nose tip
+  points[10] = { x: 0.5, y: 0.35 } // forehead
+  points[152] = { x: 0.5, y: 0.7 } // chin
+  points[33] = { x: 0.43, y: 0.45 - eyeTilt }
+  points[263] = { x: 0.57, y: 0.45 + eyeTilt }
+  return points
+}
+const ahead = headPose(face(0.5), 1)
+assert(ahead !== null && Math.abs(ahead.yaw) < 0.01 && Math.abs(ahead.roll) < 0.01, 'looking straight ahead is level')
+const turned = headPose(face(0.45), 1)
+assert(turned !== null && turned.yaw > 0.2, 'turning your head to your right gives a positive yaw')
+assert((headPose(face(0.55), 1)?.yaw ?? 0) < -0.2, 'turning left gives a negative yaw')
+assert(headPose(face(0.5, 0.03), 1)?.roll !== 0, 'tilting the head rolls the horizon')
+assert(headPose([], 1) === null, 'no face, no pose')
+assert(parseCommand('helmet on')?.kind === 'helmet', 'helmet on puts the helmet on')
+const off = parseCommand('take the helmet off')
+assert(off?.kind === 'helmet' && off.on === false, 'take the helmet off takes it off')
+const novaHelmet = splitReply('Visor coming down. [[do: helmet on]]')
+assert(novaHelmet.action?.kind === 'helmet' && novaHelmet.action.on === true, 'Nova can put the helmet on')
 
 console.log('self-check ok')
